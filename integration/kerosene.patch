@@ -1,0 +1,700 @@
+diff --git a/src/core.h b/src/core.h
+index cf2d59f..3266b2a 100644
+--- a/src/core.h
++++ b/src/core.h
+@@ -327,9 +327,10 @@ std::string fitText(const std::string& s, float maxW, float size);  // cut with
+ void panelHGrad(float x, float y, float w, float h, uint32_t l, uint32_t r);
+ void panelVGrad(float x, float y, float w, float h, uint32_t top, uint32_t bot);
+
++inline constexpr int kLauncherAccent = 6;  // append to preserve the six existing built-in choices
+ struct Settings {
+     float x = 0.030f, y = 0.070f, width = 0.250f;
+-    int accent = 5;             // Christmas (Limited), the holiday default
++    int accent = kLauncherAccent;
+     bool showLogo = true;
+     bool snow = false;          // Christmas (and themes with snow=1): falling snow in the banner (0.11.1: off by default)
+     float textNudge = 0.0f;
+@@ -350,7 +351,7 @@ extern Settings settings;
+ // F7 and F8 itself, and F5 / F8 / F4 / F11 / F12 under larp, which uses F6, F7, F9 and F10 (GIMZZY's build F2 too). A key
+ // the emulator uses can't be a hotkey; an automatic key that one you picked has moves to a spare one.
+ // Vodka uses F5-F10 (and is told apart from larp by vodka.exe, or vodka-launcher.exe beside an older larp.exe), so
+-// its automatic keys are F4 / F3 / F2 / F11 / F12.
++// its automatic keys are F4 / F3 / F2 / F11 and F1 for Spooner. VODKA owns first person.
+ // MiniXS (MiniXS.exe, a fork of larp with its mods in %LOCALAPPDATA%\larp\mods) runs as larp, with larp's keys; it
+ // also uses F1 (its menu, with F10) and F3 (its performance panel), so those can't be hotkeys there either.
+ // Waypoint, UndoTeleport, AutoDrive: 0.11.0 (akarakalp's #92, #94), no automatic key. VehicleJump: 0.11.0 (Gamen0ut's
+diff --git a/src/lab.cpp b/src/lab.cpp
+index f552b45..55e7ef9 100644
+--- a/src/lab.cpp
++++ b/src/lab.cpp
+@@ -910,9 +910,6 @@ void run(const std::vector<std::string>& lines) {
+                 WAIT(0);
+                 util::log("lab: money after SET %d: me %d base %d", v, int(PED::GET_PED_MONEY(me)), int(PED::GET_PED_MONEY(base)));
+             }
+-        } else if (cmd == "fp") {
+-            // fp [on|off|catch]: First Person state, the camera component's view-mode fields and flags (firstperson.cpp)
+-            firstperson::lab(arg(1));
+         } else if (cmd == "wallet") {
+             // wallet: log the story wallet as the inventory natives report it (item 7C407083), to compare with your on-screen cash
+             // wallet add N | wallet set N: change it through the game's own inventory code (wallet.cpp), then log both reads
+diff --git a/src/main.cpp b/src/main.cpp
+index f5c38fb..be7e93c 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -121,8 +121,9 @@ void buildMenus() {
+                 "Settings > Hotkeys.")
+         .noSave();  // always starts off, so a fresh game never hides the menu's notifications
+     ui::get(home).rebuild = [=](ui::Menu& m) {
+-        m.link("Player", playerM, "God mode, health and abilities, the wanted level and heat, movement (noclip, run speed, super "
+-               "jump), your clothes, becoming anyone, animations, first person, cash, Jason and Lucia.")
++        m.link("Player", playerM, i18n::tr("Health & Abilities") + " · " + i18n::tr("Wanted Level") + " · " +
++               i18n::tr("Movement") + " · " + i18n::tr("Wardrobe") + " · " + i18n::tr("Model Changer") + " · " +
++               i18n::tr("Animations") + " · " + i18n::tr("Cash & Bank") + " · " + i18n::tr("Jason & Lucia"))
+             .link("Weapons", weaponsM, "Every weapon by name, loadouts, infinite ammo, explosive rounds and gun modes.")
+             .link("Vehicle", vehicleM, "Repair and flip, Auto Drive, Vehicle Modifications (paint, presets, a police siren, nitrous), performance, "
+                   "Grip, Vehicle Jump, fuel and keys, the speedometer.")
+@@ -234,7 +235,6 @@ void uiMain() {
+             PERF("relation::tick", relation::tick(now));
+             PERF("heat::tick", heat::tick(now));
+             PERF("remember::tick", remember::tick(now));
+-            PERF("updates::tick", updates::tick(now));
+             PERF("weapons::tick", weapons::tick(now));
+             PERF("vehicles::tick", vehicles::tick(now));
+             PERF("wardrobe::tick", wardrobe::tick(now));
+@@ -253,7 +253,6 @@ void uiMain() {
+             PERF("animals::tick", animals::tick(now));
+             PERF("freecam::tick", freecam::tick(now, dt));
+             PERF("spooner::tick", spooner::tick(now, dt));  // Spooner (0.12.0, Kyuhl's #106): after the freecam
+-            PERF("firstperson::tick", firstperson::tick(now));
+             PERF("selftest::tick", selftest::tick(now));
+             PERF("lab::tick", lab::tick(now));
+             PERF("bodyshape::tick", bodyshape::tick(now));
+@@ -289,7 +288,6 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
+         pads::shutdown();         // the game gets every pad button back; the HID reader ends (no natives)
+         bodyshape::shutdown(reserved != nullptr);  // our pose callbacks off, once no game thread is inside them (no natives)
+         spooner::shutdown();      // the game window's messages stop coming to this DLL (no natives)
+-        firstperson::shutdown();  // puts the game's camera call and view request back (no natives)
+         keyboardHandlerUnregister(ui::onKeyboard);
+         scriptUnregister(module);
+         instance::release();      // a copy that waits can take the game over (no natives)
+diff --git a/src/player.cpp b/src/player.cpp
+index 7451f59..29fd2e0 100644
+--- a/src/player.cpp
++++ b/src/player.cpp
+@@ -890,9 +890,8 @@ int buildMenu(int wardrobeM, int modelChangerM, int animsM) {
+     const int heatM = ui::create("Heat", "heat");
+     const int abilitiesM = ui::create("Health & Abilities", "player_abilities");
+     const int movementM = ui::create("Movement", "player_movement");
+-    const int firstPersonM = ui::create("First Person", "player_first_person");
+     const int storyM = ui::create("Jason & Lucia", "jason_lucia");
+-    for (int sub : {abilitiesM, movementM, firstPersonM, storyM}) ui::get(sub).rememberAs = "player";
++    for (int sub : {abilitiesM, movementM, storyM}) ui::get(sub).rememberAs = "player";
+     ui::get(heatM).newIn = "0.11.0";  // NEW on the Heat link until it's opened
+     ui::get(heatM).remember = false;  // a heat doesn't outlive the session: its switches never come back (Remember Options)
+     const int criminalM = criminal::buildMenu();
+@@ -913,8 +912,6 @@ int buildMenu(int wardrobeM, int modelChangerM, int animsM) {
+               "your Saved NPCs and looks.")
+         .link("Animations", animsM, "Every scenario animation in the game (dance, smoke, sit, lean, phone, workout...), on you or "
+               "the peds around you.")
+-        .link("First Person", firstPersonM, "The game's own first-person view, also in vehicles (hotkey: Settings > Hotkeys).")
+-        .val([] { return i18n::tr(firstperson::on() ? "On" : "Off"); })
+         .link("Cash & Bank", cashM, "Your wallet and your BuckMe bank balance: see them, add to them, set the wallet.")
+         .link("Jason & Lucia", storyM, "Their Criminal Profile, their Training Levels and fitness, their Relationship, and "
+               "bringing the other one to you.");
+@@ -958,8 +955,6 @@ int buildMenu(int wardrobeM, int modelChangerM, int animsM) {
+         .markNew("0.11.0")
+         .toggle("Freeze Player", &S.freeze, "Locks your character in place.", changed(&State::freeze))
+         .noSave();  // never frozen by itself at a game start (Remember Options)
+-    // ---- First Person ----
+-    firstperson::rows(ui::get(firstPersonM));
+     // ---- Jason & Lucia ----
+     const int trainingM = trainingMenu::buildMenu();
+     ui::get(storyM)
+diff --git a/src/reset.cpp b/src/reset.cpp
+index 2cbaa10..1a40b94 100644
+--- a/src/reset.cpp
++++ b/src/reset.cpp
+@@ -62,7 +62,6 @@ void effectsOff() {
+     freecam::setActive(false);
+     noclip::off();
+     spooner::off();
+-    firstperson::off();
+     player::reset();
+     world::reset();
+     sandbox::reset();
+diff --git a/src/settings.cpp b/src/settings.cpp
+index 2076c7e..4fa2d09 100644
+--- a/src/settings.cpp
++++ b/src/settings.cpp
+@@ -2,6 +2,7 @@
+ //
+ // Translations (0.10.0): Settings > Language, by xuanwoa (github.com/xuanwoa, pull request #15).
+ #include "kerosene.h"
++#include "vodka.h"
+
+ extern bool g_unloaded;  // main.cpp
+
+@@ -249,7 +250,7 @@ bool hotkeyUsesPad(int combo, std::string* who) {
+ void load() {
+     util::Ini ini;
+     ini.load(path());
+-    i18n::setLanguage(ini.get("language", "en-US"));
++    i18n::setLanguage(ini.get("language", vodka::locale(vodka::env("VODKA_KEROSENE_LANGUAGE"))));
+     ui::Settings& s = ui::settings;
+     s.language = i18n::language();
+     s.x = std::max(0.f, std::min(0.75f, ini.getf("menu_x", s.x)));
+@@ -258,8 +259,6 @@ void load() {
+     ui::reloadThemes();
+     s.accent = std::max(0, std::min(ui::themeCount() - 1, ini.geti("accent", s.accent)));
+     if (int t = ui::themeByFile(ini.get("theme_file")); t >= 0) s.accent = t;  // custom themes are kept by file name
+-    // The 2026 holiday edition starts in the Christmas theme once; a theme picked after that is kept.
+-    if (!ini.geti("holiday_2026", 0)) s.accent = ui::kChristmasAccent;
+     s.showLogo = ini.geti("show_logo", s.showLogo) != 0;
+     // 0.11.1: off by default, for everyone once: it repainted the whole overlay 20 times a second while the menu was open.
+     // Kept as snow2, so a settings.ini that saved snow=1 under the old default doesn't turn it back on; switching it on
+@@ -270,10 +269,10 @@ void load() {
+     s.textNudge = std::max(-0.3f, std::min(0.3f, ini.getf("text_nudge", s.textNudge)));
+     s.experimental = ini.geti("experimental", s.experimental) != 0;
+     s.newTags = ini.geti("new_tags", s.newTags) != 0;
+-    updates::enabled() = ini.geti("update_check", 1) != 0;
+     ui::setSeenNewList(ini.get("new_seen"));
+     for (int i = 0; i < int(ui::Hotkey::Count); ++i) {
+         const ui::Hotkey h = ui::Hotkey(i);
++        if (h == ui::Hotkey::FirstPerson) continue;  // do not reserve a legacy binding
+         if (h == ui::Hotkey::ReloadPlugins) continue;  // ViceHook's key, kept in ViceHook.ini
+         const std::string v = util::lower(util::trim(ini.get(ui::hotkeyIniKey(h), "auto")));
+         if (v == "none" && h != ui::Hotkey::Menu) {  // 0.11.0: no key (Esc on its row); the menu always has one
+@@ -287,6 +286,7 @@ void load() {
+     }
+     for (int i = 0; i < int(ui::Hotkey::Count); ++i) {  // pad combos (0.11.0): two buttons, RB+Left; none / auto: 0
+         const ui::Hotkey h = ui::Hotkey(i);
++        if (h == ui::Hotkey::FirstPerson) continue;
+         const std::string v = util::lower(util::trim(ini.get(padIniKey(h).c_str(), "none")));
+         s.pads[i] = (v.empty() || v == "none" || v == "auto") ? 0 : ui::padComboFromName(v);
+         if (s.pads[i] && ui::reservedPad(s.pads[i], nullptr)) s.pads[i] = 0;
+@@ -334,23 +334,20 @@ void save() {
+     ini.setf("text_nudge", s.textNudge);
+     ini.seti("experimental", s.experimental);
+     ini.seti("new_tags", s.newTags);
+-    ini.seti("update_check", updates::enabled());
+     ini.set("new_seen", ui::seenNewList());
+     for (int i = 0; i < int(ui::Hotkey::Count); ++i) {
++        if (i == int(ui::Hotkey::FirstPerson)) continue;  // leave standalone settings intact
+         if (i != int(ui::Hotkey::ReloadPlugins))  // ViceHook keeps that key (ViceHook.ini [keys] reload_key)
+             ini.set(ui::hotkeyIniKey(ui::Hotkey(i)), s.keys[i] > 0 ? ui::keyName(s.keys[i]) : std::string(s.keys[i] < 0 ? "none" : "auto"));
+         ini.set(padIniKey(ui::Hotkey(i)).c_str(), s.pads[i] ? ui::padComboName(s.pads[i], true) : std::string(i ? "none" : "auto"));
+     }
+     addons::writeSettings(ini);
+     ini.saveSoon(path(), "# Kerosene settings (written by the menu; safe to edit while the game is closed)\n"
+-                         "# Hotkeys (menu_key, clean_key, ghost_key, noclip_key, first_person_key, waypoint_key, undo_teleport_key,\n"
++                         "# Hotkeys (menu_key, clean_key, ghost_key, noclip_key, spooner_key, waypoint_key, undo_teleport_key,\n"
+                          "# auto_drive_key, vehicle_jump_key, restore_character_key): F1-F12, B-Z (not W/A/S/D), 0-9, Home, End,\n"
+                          "# Page Up, Page Down, Delete, Insert (once ViceHook's plugin reload has another key), Num 9, Num *, Num /,\n"
+                          "# Num -, Num +, Num ., Scroll Lock, Pause, ; ' , . / [ ] =, none (no key; not for menu_key),\n"
+-                         "# or auto (F7/F8/F9/F11/F5; F6/F10/F9/F11/F5 under darner;\n"
+-                         "# F4/F3/F1/F11/F12 under larp; F5/F8/Home/F11/F12 under Nerr; F4/F2/Home/F11/End under MiniXS;\n"
+-                         "# F4/F3/F2/F11/F12 under Vodka). Not the emulator's own keys: darner F1-F3/F7/F8, larp F2/F5-F10,\n"
+-                         "# Nerr F1-F4/F6/F7/F9/F10, MiniXS F1/F3/F5-F8/F10/F12, Vodka F5-F10.\n"
++                         "# or auto (VODKA: F4/F3/F2/F11/F1). F5-F10 belong to VODKA.\n"
+                          "# Pad combos (menu_pad, clean_pad, ...: two buttons held together): two of A B X Y LB RB LT RT LS RS\n"
+                          "# View Menu Up Down Left Right, as RB+Left; none (menu_pad: auto, RB+Left). Not RB+Right (ViceMenu's).\n"
+                          "# Reload Plugins: its key is ViceHook's own (ViceHook.ini beside ViceHook.dll: [keys] reload_key=Insert, or\n"
+@@ -406,25 +403,11 @@ int buildMenu() {
+                 ui::settings.pads[i] = keep.pads[i];
+             }
+             ui::settings.newTags = keep.newTags;
++            ui::settings.language = keep.language;
+             save();
+             util::notify("Menu UI reset");
+         });
+     ui::get(advancedM)
+-        .toggle("Check for Updates", &updates::enabled(), "A few seconds after the game starts, Kerosene asks git.kerosene.gg "
+-                "(or GitHub) for the latest release: up to date, the version in the banner turns green; an update is out, it "
+-                "turns red and a notification says which. Only the release's version number is read; nothing is downloaded "
+-                "or sent.", [] {
+-            save();
+-            if (updates::enabled()) updates::checkNow();
+-        })
+-        .markNew("0.11.0")
+-        .action("Latest Release", "The latest release, as git.kerosene.gg or GitHub said at this start. Press to check "
+-                "again.", [] {
+-            if (!updates::enabled()) return util::notify("Check for Updates is off");
+-            updates::checkNow();
+-            util::notify("Checking for updates...");
+-        })
+-        .val([] { return updates::status(); })
+         .link("Addon Settings", addons::settingsMenu(), "Switch addons on and off, rescan for new ones, their limits.")
+         .link("Diagnostics", diag, "What this game build supports, checked live.")
+         .action("Reload Data Files", "Re-read vehicles.txt, peds.txt, bookmarks.txt and locations.txt from the Kerosene folder.", [] {
+@@ -439,7 +422,6 @@ int buildMenu() {
+             freecam::setActive(false);
+             noclip::off();
+             spooner::off();
+-            firstperson::off();
+             player::reset();
+             world::reset();
+             sandbox::reset();
+@@ -459,9 +441,7 @@ int buildMenu() {
+             save();
+             util::notify("Language saved: %s. Reload Kerosene to apply it.", ui::settings.language.c_str());
+         })
+-        .link("Hotkeys", keysM, "The keys and pad combos for the menu, clean recording, Ghost Observer, Noclip, First Person, "
+-              "the teleports, Auto Drive, Vehicle Jump and ViceHook's Reload Plugins. Press one, then the new key or two pad "
+-              "buttons.")
++        .link("Hotkeys", keysM, i18n::tr("Hotkeys") + "  /  " + i18n::tr("Pad"))
+         .link("Key Bindings", bindM, "Any key, a combination such as Alt+E, or two pad buttons run any row of the menu with "
+               "the menu closed: Speed Boost, God Mode, a list's next option, a page to open. Add Binding, go to the row, "
+               "press Enter, then the key.")
+@@ -500,7 +480,6 @@ int buildMenu() {
+             freecam::setActive(false);
+             noclip::off();
+             spooner::off();
+-            firstperson::off();
+             player::reset();
+             world::reset();
+             sandbox::reset();
+@@ -522,6 +501,7 @@ int buildMenu() {
+     ui::get(keysM).rebuild = [](ui::Menu& m) {
+         for (int i = 0; i < int(ui::Hotkey::Count); ++i) {
+             const ui::Hotkey h = ui::Hotkey(i);
++            if (h == ui::Hotkey::FirstPerson) continue;
+             if (h == ui::Hotkey::ReloadPlugins) {  // ViceHook's own key (0.11.0)
+                 m.action(ui::hotkeyLabel(h),
+                          "ViceHook's key that unloads every plugin and loads them again (Insert until you change it; kept "
+@@ -548,18 +528,11 @@ int buildMenu() {
+                 m.markNew("0.11.0");
+             if (h == ui::Hotkey::Spooner) m.markNew("0.12.0");  // Kyuhl's #106
+         }
+-        m.action("Reset Hotkeys", "Back to the automatic keys for the menu, clean recording, Ghost Observer, Noclip, "
+-                 "First Person and Spooner Mode: VIctory F7 F8 F9 F11 F5 F6, darner F6 F10 F9 F11 F5 F12, larp F4 F3 F1 "
+-                 "F11 F12 Home, Nerr F5 F8 Home F11 F12 End, MiniXS F4 F2 Home F11 End F9, Vodka F4 F3 F2 F11 F12 F1. "
+-                 "The other hotkeys have none, and every pad combo but the menu's goes. Reload Plugins keeps its key "
+-                 "(ViceHook's).", [] {
++        m.action("Reset Hotkeys", "VODKA  /  F4 · F3 · F2 · F11 · F1   |   " + i18n::tr("First Person") + " · F7", [] {
+                 for (int& k : ui::settings.keys) k = 0;
+                 for (int& k : ui::settings.pads) k = 0;
+                 save();
+-                util::notify("Hotkeys reset: %s / %s / %s / %s / %s / %s", ui::keyName(ui::hotkey(ui::Hotkey::Menu)).c_str(),
+-                             ui::keyName(ui::hotkey(ui::Hotkey::CleanMode)).c_str(), ui::keyName(ui::hotkey(ui::Hotkey::Ghost)).c_str(),
+-                             ui::keyName(ui::hotkey(ui::Hotkey::Noclip)).c_str(), ui::keyName(ui::hotkey(ui::Hotkey::FirstPerson)).c_str(),
+-                             ui::keyName(ui::hotkey(ui::Hotkey::Spooner)).c_str());
++                util::notify("%s: F4 / F3 / F2 / F11 / F1", i18n::tr("Reset Hotkeys").c_str());
+                 ui::refresh();
+             })
+             .info("Pad", "Every hotkey can have a pad combo: on its row, hold one pad button and press another (Xbox, PlayStation "
+diff --git a/src/ui.cpp b/src/ui.cpp
+index fab3de7..b728ba2 100644
+--- a/src/ui.cpp
++++ b/src/ui.cpp
+@@ -8,6 +8,7 @@
+ // Translations (0.10.0): menu text translated where items are made and drawn, wide-character widths and cuts,
+ // non-Latin titles in the normal font, by xuanwoa (github.com/xuanwoa, pull request #15).
+ #include "kerosene.h"
++#include "vodka.h"
+ #include <cstring>
+ #include <iterator>
+ #include <sstream>
+@@ -44,6 +45,7 @@ const Accent kAccents[] = {
+     {"Sunset Drive", 0xFF8A3DFF, 0xFF3E7EFF},
+     {"Miami Mint", 0x3CF5BEFF, 0x2EE6FFFF},
+     {"Christmas (Limited)", 0xFF3B4EFF, 0x34D67AFF},  // holiday edition: red-green banner, snow, candy-cane title bar
++    {"VODKA", 0, 0},  // dynamic launcher palette
+ };
+
+ // Everything a theme file (Kerosene\themes\*.ini) can set. X(variable, default, key in the theme file).
+@@ -79,8 +81,9 @@ constexpr float CapCentre = 0.74f;
+ }  // namespace th
+ }  // namespace
+
+-const char* const kAccentNames[] = {"Vice Violet", "Neon Pink", "Ocean Cyan", "Sunset Drive", "Miami Mint", "Christmas (Limited)"};
+-const int kAccentCount = 6;
++const char* const kAccentNames[] = {"Vice Violet", "Neon Pink", "Ocean Cyan", "Sunset Drive", "Miami Mint", "Christmas (Limited)", "VODKA"};
++const int kAccentCount = int(std::size(kAccentNames));
++static_assert(std::size(kAccents) == kAccentCount && kLauncherAccent == kAccentCount - 1);
+ const int kChristmasAccent = 5;
+
+ // ---- custom themes: Kerosene\themes\*.ini (see themes\README.txt) ----
+@@ -169,6 +172,33 @@ void applyTheme() {
+     g_look = ThemeLook{};
+     g_appliedFile.clear();
+     g_applied = idx;
++    if (idx == kLauncherAccent) {
++        using P = vodka::Palette;
++        const auto& p = vodka::palette();
++        g_acc = g_acc2 = p[P::Accent];
++        th::TitleBar = th::Panel = th::FooterBg = p[P::Elevated];
++        th::CrumbBar = th::DescBg = p[P::Bg];
++        th::Border = th::Track = p[P::Border];
++        th::Text = th::TextSel = p[P::Fg];
++        th::TextDim = th::Off = p[P::Muted];
++        th::TextMuted = p[P::Subtle];
++        th::On = p[P::Ok];
++        th::TrackOff = p[P::Strong];
++        th::Exp = p[P::Warn];
++        th::NA = p[P::Danger];
++        th::New = p[P::Accent];
++        th::RowStripe = th::Shadow = 0;
++        th::BorderPx = 1.f;
++        th::BannerH = 0.050f;
++        th::TitleH = 0.040f;
++        th::RowH = 0.0375f;
++        th::FooterRowH = 0.027f;
++        th::TextRow = 0.017f;
++        th::TextFooter = 0.013f;
++        th::PadX = 0.010f;
++        g_look.stripes = g_look.selBar = false;
++        return;
++    }
+     if (idx < kAccentCount) {
+         const Accent& a = kAccents[std::max(0, idx)];
+         g_acc = a.primary;
+@@ -193,8 +223,8 @@ void applyTheme() {
+     const std::string b = util::lower(util::trim(ini.get("base")));
+     for (int i = 0; i < kAccentCount; ++i)
+         if (!b.empty() && util::lower(kAccents[i].name).find(b) == 0) base = i;
+-    g_acc = kAccents[base].primary;
+-    g_acc2 = kAccents[base].secondary;
++    g_acc = base == kLauncherAccent ? vodka::palette()[vodka::Palette::Accent] : kAccents[base].primary;
++    g_acc2 = base == kLauncherAccent ? g_acc : kAccents[base].secondary;
+     if (base == kChristmasAccent) {
+         g_look.snow = g_look.candy = true;
+         th::BannerTop = 0x7A1426FF;
+@@ -756,7 +786,7 @@ const int kAutoMiniXS[] = {VK_F4, VK_F2, VK_HOME, VK_F11, VK_END, 0, 0, 0, 0, 0,
+ // auto-center), F9 (performance HUD) and F10 (settings menu), plus [ and ] for aim sensitivity and Alt+Enter. Read in
+ // Vodka's source, 2026-12-09 (crates/larp-hle/src/modules/gameinput.rs, gameinput/mnk.rs, settings/menu.rs).
+ // Its default bindings.ini has no F1-F4, F11 or F12.
+-const int kAutoVodka[] = {VK_F4, VK_F3, VK_F2, VK_F11, VK_F12, 0, 0, 0, 0, 0, VK_F1, 0};
++const int kAutoVodka[] = {VK_F4, VK_F3, VK_F2, VK_F11, 0, 0, 0, 0, 0, 0, VK_F1, 0};
+ // Teleport to Waypoint, Undo Last Teleport, Auto Drive (0.11.0, akarakalp's #92 and #94), Vehicle Jump (0.11.0,
+ // Gamen0ut's #72: its F3 under larp is larp's clean recording key now, and larp has no F key left) and Restore Original
+ // Character (0.11.0, issue #41) have no automatic key (0 above) on any layer (Spooner Mode, 0.12.0, Kyuhl's #106, has one:
+@@ -974,6 +1004,7 @@ bool vhReload() {
+ // A key you picked that Kerosene keeps: one it can use, and not one the emulator has (it would do both).
+ static bool pickedKey(int vk) { return vk && !keyName(vk).empty() && !reservedKey(vk, nullptr); }
+ int autoHotkey(Hotkey h) {
++    if (h == Hotkey::FirstPerson) return 0;
+     switch (layer()) {
+         case Layer::Darner: return kAutoDarner[int(h)];
+         case Layer::Larp: return (underMiniXS() ? kAutoMiniXS : underNerr() ? kAutoNerr : kAutoLarp)[int(h)];
+@@ -984,6 +1015,7 @@ int autoHotkey(Hotkey h) {
+ // The key in effect: the one you picked, else this emulator's automatic one, else (when a key you picked for
+ // another hotkey, or an automatic one before it, has that) the first spare nobody has. Two hotkeys never share a key.
+ int hotkey(Hotkey h) {
++    if (h == Hotkey::FirstPerson) return 0;
+     if (h == Hotkey::ReloadPlugins) return vhKey(1);  // ViceHook's own key (Insert unless changed), 0 for none
+     const int i = int(h);
+     if (settings.keys[i] < 0) return 0;  // no key (0.11.0: Esc on its row)
+@@ -2166,6 +2198,28 @@ std::string breadcrumb(float maxW) {
+ }
+
+ void footerCell(const char* t, float x, float w, float cy, bool active) {
++    if (settings.accent == kLauncherAccent) {
++        // Use the translated keyboard / controller hint, including CJK punctuation.
++        const std::string hint(t);
++        const auto colon = hint.find(':');
++        const auto at = colon == hint.npos ? hint.find("：") : colon;
++        const float size = th::TextFooter, center = x + w * 0.5f;
++        if (active && at != hint.npos) {
++            const std::string key = util::trim(hint.substr(0, at));
++            const std::string label = util::trim(hint.substr(at + (colon == hint.npos ? 3 : 1)));
++            const float kw = estW(key, size) + PX(10), lw = estW(label, size);
++            const float left = center - (kw + PX(5) + lw) * 0.5f;
++            if (left >= x + PX(3)) {
++                rect(left, cy - size * 0.76f, kw, size * 1.52f, vodka::palette()[vodka::Palette::Hover]);
++                text(key, left + kw * 0.5f, cy, size, th::Text, 1);
++                text(label, left + kw + PX(5), cy, size, th::TextDim, 0);
++                return;
++            }
++        }
++        const float scale = std::min(1.f, (w - PX(6)) / std::max(PX(1), estW(hint, size)));
++        text(hint, center, cy, size * scale, active ? th::TextDim : th::TextMuted, 1);
++        return;
++    }
+     text(t, x + w * 0.5f, cy, th::TextFooter, active ? th::TextDim : WithA(th::TextMuted, 0x70), 1);
+ }
+
+@@ -2362,33 +2416,47 @@ void edges(float x, float y, float w, float bh) {
+ }
+ }  // namespace xmas
+
+-void drawMenu() {
+-    if (g_nav.empty()) return;
+-    ensureTheme();
+-    watchTheme();
++void drawHeader(float x, float& y, float w, Menu& m, const Frame& f, int n) {
+     const uint32_t acc = accent(), acc2 = accent2();
+-    const uint32_t selc = th::Sel ? th::Sel : acc;
+-    const float ease = 1.f - (1.f - g_fade) * (1.f - g_fade);
+-    g_alpha = ease;
+-    const float x = settings.x - (1.f - ease) * 0.015f, w = settings.width;
+-    float y = settings.y;
+-    Frame& f = g_nav.back();
+-    Menu& m = get(f.menu);
+-    const int n = int(m.items.size());
+-
+-    // 1. Banner
+-    const float menuTop = y;
+-    const bool builtinXmas = settings.accent == kChristmasAccent;
+-    const bool snowOn = (builtinXmas || g_look.snow) && settings.snow;
+-    // Glow and border around the whole menu: drawn first, under everything (its height is known from last frame).
+-    static float s_lastH = 0.3f;
+-    if (th::GlowPx > 0.f && (th::Glow & 0xFF)) {
+-        const uint32_t ga = th::Glow & 0xFF;
+-        for (int k = 4; k >= 1; --k) {
+-            const float g = PX(th::GlowPx * float(k) / 4.f), gy = PY(th::GlowPx * float(k) / 4.f);
+-            rect(x - g, y - gy, w + g * 2.f, s_lastH + gy * 2.f, WithA(th::Glow, uint32_t(ga * g_alpha / 5.f)));
++    if (settings.accent == kLauncherAccent) {
++        const float left = x + th::PadX, right = x + w - th::PadX;
++        const float cy = y + th::BannerH * 0.5f;
++        const float size = th::TextSmall;
++        const float tag = estW("KEROSENE", size) + PX(12);
++        const float brand = std::min(0.027f, (w - th::PadX * 2 - tag - PX(10)) / estW("VODKA", 1.f));
++        const float tx = left + estW("VODKA", brand) + PX(10);
++        rect(x, y, w, th::BannerH, th::TitleBar);
++        if (settings.showLogo) {
++            text("VODKA", left, cy, brand, th::Text, 0);
++            rect(tx, cy - size * 0.8f, tag, size * 1.6f, acc);
++            text("KEROSENE", tx + tag * 0.5f, cy, size, vodka::palette()[vodka::Palette::Ink], 1);
++        } else {
++            text("Kerosene", left, cy, th::TextRow, th::Text, 0);
++        }
++        const std::string version = "v" KEROSENE_VERSION_STRING;
++        if (!settings.showLogo || tx + tag + PX(8) + estW(version, size) < right)
++            text(version, right, cy, size, th::TextDim, 2);
++        y += th::BannerH;
++        const std::string title = g_nav.size() == 1 ? i18n::tr("MAIN MENU") : i18n::tr(m.title);
++        const std::string count = util::fmt("%d / %d", n > 0 ? f.sel + 1 : 0, n);
++        rect(x, y, w, th::TitleH, th::CrumbBar);
++        rect(x, y, w, PY(1), th::Border);
++        text(fit(title, right - left - estW(count, size) - PX(10), th::TextTitle),
++             left, y + th::TitleH * 0.5f, th::TextTitle, th::Text, 0);
++        text(count, right, y + th::TitleH * 0.5f, size, th::TextDim, 2);
++        y += th::TitleH;
++        if (g_nav.size() > 1 || !m.filter.empty()) {
++            const float space = right - left;
++            const std::string filter = fit(m.filter, space * 0.4f, size);
++            rect(x, y, w, th::CrumbH, th::CrumbBar);
++            text(breadcrumb(space - estW(filter, size) - PX(8)), left, y + th::CrumbH * 0.5f, size, th::TextDim, 0);
++            text(filter, right, y + th::CrumbH * 0.5f, size, acc, 2);
++            y += th::CrumbH;
+         }
++        return;
+     }
++    const bool builtinXmas = settings.accent == kChristmasAccent;
++    const bool snowOn = (builtinXmas || g_look.snow) && settings.snow;
+     vgrad(x, y, w, th::BannerH, builtinXmas ? xmas::BannerTop : th::BannerTop, builtinXmas ? xmas::BannerBottom : th::BannerBottom);
+     if (g_look.banner >= 0) drawImage(g_look.banner, x, y, w, th::BannerH, g_alpha * g_look.bannerAlpha);
+     // The holiday banner (0.11.0): its pictures when Kerosene\xmas has them, else the plain snow.
+@@ -2483,6 +2551,35 @@ void drawMenu() {
+         text("\"" + fit(m.filter, 0.07f, th::TextSmall) + "\"", x + w - th::PadX, y + th::CrumbH * 0.5f, th::TextSmall, acc2, 2);
+     y += th::CrumbH;
+
++}
++
++void drawMenu() {
++    if (g_nav.empty()) return;
++    ensureTheme();
++    watchTheme();
++    const uint32_t acc = accent(), acc2 = accent2();
++    const uint32_t selc = th::Sel ? th::Sel : acc;
++    const float ease = 1.f - (1.f - g_fade) * (1.f - g_fade);
++    g_alpha = ease;
++    const float x = settings.x - (1.f - ease) * 0.015f, w = settings.width;
++    float y = settings.y;
++    Frame& f = g_nav.back();
++    Menu& m = get(f.menu);
++    const int n = int(m.items.size());
++
++    // 1. Banner
++    const float menuTop = y;
++    // Glow and border around the whole menu: drawn first, under everything (its height is known from last frame).
++    static float s_lastH = 0.3f;
++    if (th::GlowPx > 0.f && (th::Glow & 0xFF)) {
++        const uint32_t ga = th::Glow & 0xFF;
++        for (int k = 4; k >= 1; --k) {
++            const float g = PX(th::GlowPx * float(k) / 4.f), gy = PY(th::GlowPx * float(k) / 4.f);
++            rect(x - g, y - gy, w + g * 2.f, s_lastH + gy * 2.f, WithA(th::Glow, uint32_t(ga * g_alpha / 5.f)));
++        }
++    }
++    drawHeader(x, y, w, m, f, n);
++    const bool launcher = settings.accent == kLauncherAccent;
+     // 4. Rows
+     const int vis = std::min(n, th::MaxVisible);
+     const float listH = float(std::max(vis, 1)) * th::RowH;
+@@ -2493,7 +2590,10 @@ void drawMenu() {
+         text(i18n::tr(m.filter.empty() ? "(empty)" : "(no matches)"), x + w * 0.5f, y + th::RowH * 0.5f, th::TextRow, th::TextMuted, 1);
+     } else {
+         float hy = y + g_hl * th::RowH;
+-        if (g_look.selection >= 0) drawImage(g_look.selection, x, hy, w, th::RowH, g_alpha * g_look.selectionAlpha);
++        if (launcher) {
++            const float inset = th::PadX * 0.42f;
++            rect(x + inset, hy + PY(1), w - inset * 2, th::RowH - PY(2), vodka::palette()[vodka::Palette::Hover]);
++        } else if (g_look.selection >= 0) drawImage(g_look.selection, x, hy, w, th::RowH, g_alpha * g_look.selectionAlpha);
+         else hgrad(x, hy, w, th::RowH, WithA(selc, 0x58), WithA(selc, 0x1C));
+         if (g_look.selBar) {
+             rect(x, hy, PX(4), th::RowH, selc);
+@@ -2506,10 +2606,10 @@ void drawMenu() {
+             bool sel = idx == f.sel;
+             float rowY = y + float(i) * th::RowH, cy = rowY + th::RowH * 0.5f;
+             if (!sel && (idx & 1) && g_look.stripes) rect(x, rowY, w, th::RowH, th::RowStripe);
+-            float lx = x + th::PadX + (sel ? PX(4) : 0.f);
++            float lx = x + th::PadX + (sel && !launcher ? PX(4) : 0.f);
+             float end = drawValue(it, right, rowY, cy, sel);
+             uint32_t col = it.badge == Badge::NA ? th::TextMuted : sel ? th::TextSel : th::Text;
+-            if (it.type == Type::Info && !sel) col = th::TextDim;
++            if ((it.type == Type::Info || launcher) && !sel && it.badge != Badge::NA) col = th::TextDim;
+             // NEW tags: a pill after the name (the row, or the new page it opens), else a dot (something new further in).
+             const bool linkTarget = it.type == Type::Link && it.target >= 0 && it.target < int(g_menus.size());
+             const bool pill = rowIsNew(f.menu, it) || (linkTarget && pageIsNew(it.target));
+@@ -2530,8 +2630,8 @@ void drawMenu() {
+             float thumbY = ty + (tH - thumbH) * float(f.top) / float(n - vis);
+             rect(tx, ty, PX(3), tH, th::Track);
+             rect(tx, thumbY, PX(3), thumbH, acc);
+-            if (f.top > 0) hgrad(x, y, w, PY(2), WithA(acc2, 0), acc2);
+-            if (f.top + vis < n) hgrad(x, y + listH - PY(2), w, PY(2), acc2, WithA(acc2, 0));
++            if (!launcher && f.top > 0) hgrad(x, y, w, PY(2), WithA(acc2, 0), acc2);
++            if (!launcher && f.top + vis < n) hgrad(x, y + listH - PY(2), w, PY(2), acc2, WithA(acc2, 0));
+         }
+     }
+     y += listH;
+@@ -2569,8 +2669,11 @@ void drawMenu() {
+     float descH = PY(12) + lineH * float(std::max<size_t>(lines.size(), 1));
+     rect(x, y, w, descH, th::DescBg);
+     if (g_look.description >= 0) drawImage(g_look.description, x, y, w, descH, g_alpha);
+-    hgrad(x, y, w, PY(1), WithA(acc, 0xA0), WithA(acc2, 0x40));
+-    rect(x, y + PY(6), PX(2), descH - PY(12), acc2);
++    if (launcher) rect(x, y, w, PY(1), th::Border);
++    else {
++        hgrad(x, y, w, PY(1), WithA(acc, 0xA0), WithA(acc2, 0x40));
++        rect(x, y + PY(6), PX(2), descH - PY(12), acc2);
++    }
+     for (size_t i = 0; i < lines.size(); ++i)
+         text(lines[i], x + th::PadX + PX(4), y + PY(6) + lineH * (float(i) + 0.5f), descSize, th::TextDim, 0);
+     y += descH;
+@@ -2585,7 +2688,8 @@ void drawMenu() {
+         float fh = th::FooterRowH;
+         rect(x, y, w, fh * 2.f + PY(4), th::FooterBg);
+         if (g_look.footer >= 0) drawImage(g_look.footer, x, y, w, fh * 2.f + PY(4), g_alpha);
+-        hgrad(x, y + fh * 2.f + PY(2), w, PY(2), acc, acc2);
++        if (launcher) rect(x, y, w, PY(1), th::Border);
++        else hgrad(x, y + fh * 2.f + PY(2), w, PY(2), acc, acc2);
+         float r1 = y + PY(2) + fh * 0.5f, r2 = r1 + fh;
+         if (!g_usingPad) {
+             footerCell(i18n::tr("Up/Down: Navigate").c_str(), x, w * 0.5f, r1, true);
+@@ -2618,7 +2722,8 @@ void drawMenu() {
+         }
+         y += fh * 2.f + PY(4);
+     } else {
+-        hgrad(x, y, w, PY(2), acc, acc2);
++        if (!launcher) hgrad(x, y, w, PY(2), acc, acc2);
++        else rect(x, y, w, PY(2), th::Border);
+         y += PY(2);
+     }
+     s_lastH = y - menuTop;
+@@ -2635,9 +2740,9 @@ void drawMenu() {
+     if (g_text.active) {
+         float bw = w - PX(24), bh = PY(84), bx = x + PX(12), by = settings.y + th::BannerH + th::TitleH + PY(40);
+         rect(bx - PX(2), by - PY(2), bw + PX(4), bh + PY(4), acc);
+-        rect(bx, by, bw, bh, 0x0B0814FA);
++        rect(bx, by, bw, bh, launcher ? th::Panel : 0x0B0814FA);
+         text(g_text.prompt, bx + PX(12), by + PY(18), th::TextSmall, th::TextDim, 0);
+-        rect(bx + PX(12), by + PY(32), bw - PX(24), PY(28), 0x1A1428FF);
++        rect(bx + PX(12), by + PY(32), bw - PX(24), PY(28), launcher ? vodka::palette()[vodka::Palette::Surface] : 0x1A1428FF);
+         bool caret = std::fmod(util::now(), 1.0) < 0.55;
+         text(fit(g_text.value, bw - PX(48), th::TextRow) + (caret ? "|" : " "), bx + PX(20), by + PY(46), th::TextRow, th::TextSel, 0);
+         text(i18n::tr("Type or Ctrl+V to paste, Enter to save, Esc to cancel"), bx + bw - PX(12), by + PY(74), th::TextFooter, th::TextMuted, 2);
+diff --git a/src/vodka.h b/src/vodka.h
+new file mode 100644
+index 0000000..422b57c
+--- /dev/null
++++ b/src/vodka.h
+@@ -0,0 +1,81 @@
++// Launcher preferences arrive with the game process. No extra settings or theme file.
++#pragma once
++#include <cstdint>
++#include <cstdlib>
++#include <string_view>
++
++namespace vodka {
++inline std::string_view env(const char* key) {
++    const char* value = std::getenv(key);
++    return value ? value : "";
++}
++
++inline const char* locale(std::string_view language) {
++    language = language.substr(0, language.find_first_of("-_"));
++    for (const char* code : {"zh-CN", "fr-FR", "de-DE", "es-MX", "pt-BR", "ru-RU", "tr-TR"})
++        if (language == std::string_view(code, 2)) return code;
++    return "en-US";
++}
++
++// RGBA in ViceHook byte order. Keep in sync with launcher/src/palette.ts.
++struct Palette {
++    enum Token { Bg, Elevated, Surface, Hover, Border, Strong, Fg, Muted, Subtle, Accent, Ink, Ok, Warn, Danger, Count };
++    uint32_t color[Count];
++    uint32_t operator[](Token t) const { return color[t]; }
++};
++
++inline Palette resolve(std::string_view spec) {
++    constexpr const char* keys[] = {
++        "bg", "bg-elevated", "surface", "surface-hover", "border", "border-strong", "fg",
++        "fg-muted", "fg-subtle", "accent", "accent-fg", "ok", "warn", "danger"
++    };
++    static_assert(sizeof(keys) / sizeof(*keys) == Palette::Count);
++    static constexpr struct { const char* name; Palette palette; } presets[] = {
++        {"ember", {{0x0c0b0aff, 0x141210ff, 0x1c1917ff, 0x26221fff, 0x2a2522ff, 0x433b35ff, 0xf5f2eeff,
++                      0xa89f96ff, 0x736a62ff, 0xf97316ff, 0x140900ff, 0x4ade80ff, 0xfbbf24ff, 0xf87171ff}}},
++        {"obsidian", {{0x0c0c0cff, 0x121212ff, 0x181818ff, 0x222222ff, 0x262626ff, 0x3e3e3eff, 0xf2f2f2ff,
++                      0xa3a3a3ff, 0x6e6e6eff, 0xf5f5f5ff, 0x0c0c0cff, 0x7fa68aff, 0xbfa06cff, 0xbf7575ff}}},
++        {"paper", {{0xf7f6f3ff, 0xfdfdfcff, 0xefede8ff, 0xe5e2dbff, 0xdedbd4ff, 0xb5b0a6ff, 0x141413ff,
++                      0x52504cff, 0x827f78ff, 0x141413ff, 0xfdfdfcff, 0x3f6b4bff, 0x8f6c2eff, 0x943d3dff}}},
++        {"zinc", {{0x18181bff, 0x1f1f23ff, 0x27272cff, 0x313138ff, 0x32323aff, 0x4d4d59ff, 0xf4f4f6ff,
++                      0xa1a1aaff, 0x71717aff, 0xf4f4f6ff, 0x18181bff, 0x7ea68dff, 0xc2a46eff, 0xc2787cff}}},
++        {"chalk", {{0xe6e6e4ff, 0xf0f0eeff, 0xdcdcd9ff, 0xd0d0ccff, 0xc4c4c0ff, 0x92928dff, 0x171717ff,
++                      0x4a4a48ff, 0x72726fff, 0x1a1a1aff, 0xf5f5f3ff, 0x386144ff, 0x876428ff, 0x8c3838ff}}},
++        {"ink", {{0x000000ff, 0x080808ff, 0x111111ff, 0x1d1d1dff, 0x2c2c2cff, 0x686868ff, 0xffffffff,
++                      0xc2c2c2ff, 0x808080ff, 0xffffffff, 0x000000ff, 0xffffffff, 0xb8b8b8ff, 0xffffffff}}},
++
++    };
++    auto next = [&spec]() {
++        auto at = spec.find(';');
++        auto field = spec.substr(0, at);
++        spec.remove_prefix(at == spec.npos ? spec.size() : at + 1);
++        return field;
++    };
++    const auto name = next();
++    Palette result = presets[0].palette;
++    for (const auto& preset : presets)
++        if (name == preset.name) result = preset.palette;
++    while (!spec.empty()) {
++        const auto field = next();
++        const auto at = field.find("=#");
++        if (at == field.npos || field.size() != at + 8) continue;
++        uint32_t rgb = 0;
++        bool valid = true;
++        for (char c : field.substr(at + 2)) {
++            const int digit = c >= '0' && c <= '9' ? c - '0' : c >= 'A' && c <= 'F' ? c - 'A' + 10 :
++                              c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
++            if (digit < 0) { valid = false; break; }
++            rgb = (rgb << 4) | uint32_t(digit);
++        }
++        if (!valid) continue;
++        for (int i = 0; i < Palette::Count; ++i)
++            if (field.substr(0, at) == keys[i]) result.color[i] = (rgb << 8) | 0xff;
++    }
++    return result;
++}
++
++inline const Palette& palette() {
++    static const Palette colors = resolve(env("LARP_OVERLAY_THEME"));
++    return colors;
++}
++}  // namespace vodka
+diff --git a/src/firstperson.cpp b/standalone/firstperson.cpp
+similarity index 100%
+rename from src/firstperson.cpp
+rename to standalone/firstperson.cpp
+diff --git a/src/updates.cpp b/standalone/updates.cpp
+similarity index 100%
+rename from src/updates.cpp
+rename to standalone/updates.cpp

@@ -1,3 +1,4 @@
+import bundle from '../../integration/upstreams.json' with { type: 'json' }
 import { icons } from './controls'
 import { t } from './i18n'
 import { esc, renderSwitch } from './ui'
@@ -40,6 +41,17 @@ export function renderMods(list: ModList | undefined, extra: string, nativeOff: 
   const disabled = nativeOff || list.noMods
   const paused = t('Inactive')
   const conflict = t('File conflict')
+  const bundled = (name: string) => list.mods.find(file =>
+    file.name.toLowerCase() === name && list.folders.some(dir => dir.default && dir.path === file.folder))
+  const menu = bundled('kerosene.asi')
+  const host = bundled('vicehook.dll')
+  const state = !menu || !host ? t('Missing') : menu.conflict || host.conflict ? conflict
+    : menu.shadowed || host.shadowed ? t('Duplicate name')
+    : disabled || !host.enabled || !menu.enabled || !menu.viaViceHook ? paused : t('Ready')
+  const shortcuts = [
+    ['F4', 'Kerosene'], ['F7', t('First-person view')],
+    ['F9', t('Performance Overlay')], ['F10', t('In-game settings')],
+  ].map(([key, label]) => `<span><kbd>${key}</kbd> ${esc(label)}</span>`).join('')
   const native = list.folders.map(dir => {
     const kind = dir.default ? 'default' : 'extra'
     const title = dir.fromEnv ? 'LARP_MODS_DIR' : dir.default ? t('Mods folder') : t('Extra mods folder')
@@ -66,6 +78,11 @@ export function renderMods(list: ModList | undefined, extra: string, nativeOff: 
       ${vise.scripts.length ? `<p class="setting-desc">${esc(t('Scripts require vise-luau.asi.'))} ${vise.watch ? '' : esc(t('Live reload is off.'))}</p>` : ''}
     </section>` : ''
   return `<div class="mods-page">
+    <section class="card mod-bundle">
+      <div class="mod-head"><strong dir="ltr">VODKA ${esc(bundle.vodka.tag)} + Kerosene ${esc(bundle.kerosene.tag)}</strong>
+        <span role="status">${esc(state)}</span></div>
+      <div class="mod-keys">${shortcuts}</div>
+    </section>
     <div class="mod-head"><p class="setting-desc">${esc(t('Only add mods you trust. Copy .dll or .asi files directly into the mods folder.'))}</p>${refresh}</div>
     ${busy ? `<p class="callout" role="status">${esc(t('Stop the current operation before changing mods.'))}</p>` : ''}
     ${list.warnings.length ? `<details class="mod-warning"><summary>${esc(t('Check your mod folders.'))}</summary>

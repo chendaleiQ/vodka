@@ -502,6 +502,14 @@ fn prepare_command_for_adapter(
             child.env("LARP_MNK_BINDINGS", bindings);
         }
         child.env("LARP_OVERLAY_THEME", overlay_theme_env(&config.theme));
+        // The plugin reads this fallback only when its own language is unset.
+        // Keep it outside LARP_* so it never changes shader cache identity.
+        let language = if config.language == "auto" {
+            config::system_language().unwrap_or_else(|| "en".into())
+        } else {
+            config.language.clone()
+        };
+        child.env("VODKA_KEROSENE_LANGUAGE", language);
     }
 
     // Balanced looks up Play's warm manifest before checking previously drawn shaders.
@@ -3031,6 +3039,26 @@ mod tests {
             .get_envs()
             .find(|(key, _)| *key == name)
             .and_then(|(_, value)| value)
+    }
+
+    #[test]
+    fn overlay_gets_launcher_preferences_only_during_play() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let mut cfg = shader_config(root);
+        cfg.language = "zh-CN".into();
+        cfg.launch.game_language = "fr-FR".into();
+        cfg.theme.preset = "paper".into();
+        cfg.theme.colors.insert("accent".into(), "#ff5500".into());
+        let play = prepare_command(&cfg, root, Kind::Play).unwrap();
+        let prep = prepare_command(&cfg, root, Kind::Shaders).unwrap();
+        for (key, value) in [
+            ("LARP_OVERLAY_THEME", "paper;accent=#ff5500"),
+            ("VODKA_KEROSENE_LANGUAGE", "zh-CN"),
+        ] {
+            assert_eq!(child_env(&play, key), Some(std::ffi::OsStr::new(value)));
+            assert!(child_env(&prep, key).is_none());
+        }
     }
 
     #[test]

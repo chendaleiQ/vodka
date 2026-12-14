@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.0 - VODKA + Kerosene
+
+Includes VODKA v0.7.1 and Kerosene v0.12.0-alpha. Use the integrated launcher for updates.
+
 ## 0.7.1 - Particle fix, Linux launcher, shader preparation and stability
 
 ### Startup, streaming and audio

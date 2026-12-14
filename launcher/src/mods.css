@@ -36,3 +36,8 @@
   .mod-head, .mod-folder { align-items: flex-start; gap: 8px; }
   .mod-row, .mod-folder { padding-inline: 6px; }
 }
+
+.mod-bundle .mod-head { padding-inline: 12px; padding-block-start: 10px; }
+.mod-keys { display: flex; flex-wrap: wrap; gap: 12px 24px; padding: 4px 12px 12px; }
+.mod-keys span { color: var(--fg-muted); font-size: 13px; }
+.mod-keys kbd { background: var(--surface-hover); color: var(--fg); margin-inline-end: 4px; padding: 2px 6px; border-radius: var(--r-in); }

@@ -78,3 +78,23 @@ test('an installed package with a mismatched hash still needs repair', () => {
   assert.deepEqual(plan.pending.map(p => p.id), ['fsr'])
   assert.equal(plan.verified, 2)
 })
+
+test('the bundled menu reports file state without claiming a disabled or shadowed plugin is ready', async () => {
+  const list = fixture()
+  list.noMods = false
+  const menu = { name: 'Kerosene.asi', path: 'mods/Kerosene.asi', folder: 'mods', enabled: true, viaViceHook: true }
+  const host = { name: 'ViceHook.dll', path: 'mods/ViceHook.dll', folder: 'mods', enabled: true }
+  const state = () => renderMods(list, '', false, false).match(/<span role="status">([^<]*)/)[1]
+  list.mods = [menu]
+  assert.equal(state(), 'Missing')
+  list.mods.push(host)
+  assert.equal(state(), 'Ready')
+  for (const key of ['F4', 'F7', 'F9', 'F10']) assert.ok(renderMods(list, '', false, false).includes('<kbd>' + key + '</kbd>'))
+  host.enabled = false
+  assert.equal(state(), 'Inactive')
+  host.enabled = true
+  menu.shadowed = true
+  assert.equal(state(), 'Duplicate name')
+  menu.conflict = true
+  assert.equal(state(), 'File conflict')
+})
