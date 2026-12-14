@@ -10,6 +10,7 @@ const { chromium } = require('playwright')
 
 const launcher = path.resolve(__dirname, '../../launcher')
 const dist = path.join(launcher, 'dist')
+assert.ok(process.argv[2], 'Usage: node integration/ui/record_launcher.cjs <output-dir>')
 const out = path.resolve(process.argv[2])
 const report = { platform: process.platform, samples: [], frames: [] }
 
@@ -40,6 +41,8 @@ function settingsDefinitions() {
     fs.rmSync(tmp, { recursive: true, force: true })
   }
 }
+
+// Keep the in-memory launch preset complete when Rust adds a new option.
 const launch = {
   console: 'series-s',
   resolution: 'default',
@@ -76,6 +79,12 @@ const launch = {
   useMfgUnlocker: true,
   mfgUnlocker: '',
 }
+const config = fs.readFileSync(path.join(launcher, 'src-tauri/src/config.rs'), 'utf8')
+const options = config.split('pub struct LaunchOptions {')[1].split('}')[0]
+const launchFields = [...options.matchAll(/pub (\w+):/g)].map((match) =>
+  match[1].replace(/_([a-z])/g, (_, letter) => letter.toUpperCase()),
+)
+assert.deepEqual(Object.keys(launch).sort(), launchFields.sort(), 'Update the test launch preset')
 const definitions = settingsDefinitions()
 const paths = {
   gameDir: 'D:\\Games\\Game',
@@ -149,8 +158,10 @@ async function sampleFonts(page, cdp, frame, selectors) {
 }
 async function replay(browser, scale) {
   const id = Math.round(scale * 100)
+  const viewport = { width: Math.round(1040 / scale), height: Math.round(700 / scale) }
   const ctx = await browser.newContext({
-    viewport: { width: Math.round(1040 / scale), height: Math.round(700 / scale) },
+    viewport,
+    serviceWorkers: 'block',
     deviceScaleFactor: scale,
     locale: 'zh-CN',
   })
@@ -176,19 +187,36 @@ async function replay(browser, scale) {
   await page.addInitScript(
     ({ boot, keys }) => {
       let id = 0
-      const settings = {},
-        files = ['ViceHook.dll', 'Kerosene.asi'].map((name) => ({
-          name,
-          enabled: true,
-          conflict: false,
-          folder: 'D:/VODKA/mods',
-          path: 'D:/VODKA/mods/' + name,
-          viaViceHook: name.endsWith('.asi'),
-        }))
+      const settings = {}
+      const files = ['ViceHook.dll', 'Kerosene.asi'].map((name) => ({
+        name,
+        enabled: true,
+        conflict: false,
+        folder: 'D:/VODKA/mods',
+        path: 'D:/VODKA/mods/' + name,
+        viaViceHook: name.endsWith('.asi'),
+      }))
       window.commands = []
       window.writes = []
       window.settings = settings
-      const seed = structuredClone(keys)
+      const defaults = {
+        keys,
+        sensitivity: 0.135,
+        enabled: true,
+        nativeAim: true,
+        aimSensitivity: 0.0015,
+        invertY: false,
+        menuMouse: true,
+        prompts: 'auto',
+        keyboardDriving: true,
+        vehicleAutoCenter: 'auto',
+        nativeActions: true,
+        autoPadLayout: true,
+        wheelWeaponSwitch: true,
+        sprintMode: 'tap',
+      }
+      let bindings = structuredClone(defaults)
+      const bindingFile = 'D:/VODKA/bindings.ini'
       window.__TAURI_INTERNALS__ = {
         metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
         transformCallback: () => ++id,
@@ -196,36 +224,16 @@ async function replay(browser, scale) {
           if (cmd === 'bootstrap') return structuredClone(boot)
           if (cmd === 'check_path' && payload.key === 'gameDir' && !boot.config.paths.gameDir) throw 'Not set'
           if (cmd === 'check_path') return null
-          if (cmd === 'load_bindings')
-            return {
-              source: { path: 'D:\\Games\\Game\\bindings.ini', digest: null },
-              error: null,
-              bindings: (window.bindings = {
-                keys,
-                sensitivity: 0.135,
-                enabled: true,
-                nativeAim: true,
-                aimSensitivity: 0.0015,
-                invertY: false,
-                menuMouse: true,
-                prompts: 'auto',
-                keyboardDriving: true,
-                vehicleAutoCenter: 'auto',
-                nativeActions: true,
-                autoPadLayout: true,
-                wheelWeaponSwitch: true,
-                sprintMode: 'tap',
-              }),
+          if (cmd === 'load_bindings' || cmd === 'save_bindings' || cmd === 'reset_bindings') {
+            if (cmd !== 'load_bindings') {
+              bindings = structuredClone(cmd === 'reset_bindings' ? defaults : payload.bindings)
+              window.writes.push({ cmd, bindings })
             }
-          if (cmd === 'save_bindings' || cmd === 'reset_bindings') {
-            const bindings =
-              cmd === 'reset_bindings'
-                ? { ...window.bindings, keys: structuredClone(seed) }
-                : payload.bindings
-            window.writes.push(structuredClone({ cmd, bindings }))
-            window.bindings = bindings
             return {
-              source: { path: 'D:/VODKA/bindings.ini', digest: String(window.writes.length) },
+              source: {
+                path: bindingFile,
+                digest: cmd === 'load_bindings' ? null : String(window.writes.length),
+              },
               bindings: structuredClone(bindings),
               error: null,
             }
@@ -276,7 +284,6 @@ async function replay(browser, scale) {
   )
   await page.goto('https://offline.invalid/')
   await page.waitForSelector('#topbar-launch')
-  await page.evaluate(() => document.fonts.ready)
 
   async function snap(name) {
     const frame = name + '-' + id + '.png'
@@ -318,10 +325,10 @@ async function replay(browser, scale) {
     assert.deepEqual(errors, [], frame)
     assert.deepEqual(data.issue, [], frame)
     assert.equal(data.lang, 'zh-CN')
-    assert.ok(data.railCrop <= 1 && data.rw <= ctx.pages()[0].viewportSize().width, frame)
+    assert.ok(data.railCrop <= 1 && data.rw <= viewport.width, frame)
     const focus = await page.evaluate(() => document.activeElement.id || document.activeElement.className)
     console.log(frame, focus)
-    report.frames.push({ frame, focus, ...data })
+    report.frames.push({ frame, focus, viewport, scale, ...data })
   }
   async function key(...keys) {
     for (const k of keys) await page.keyboard.press(k)
@@ -332,6 +339,7 @@ async function replay(browser, scale) {
       .first()
       .waitFor({ state: 'visible' })
   }
+  // Follow real keyboard focus through settings, a two-stage rollback and the palette.
   await page.locator('#tab-Settings').click()
   await page.mouse.move(3, 3)
   await snap('01-settings')
@@ -459,6 +467,7 @@ async function replay(browser, scale) {
   assert.equal(await page.evaluate(() => window.writes.at(-1).changes.hdr), 'default')
   assert.equal(await page.evaluate(() => window.settings.hdr), undefined)
   await key('Shift+Tab', 'ArrowRight', 'ArrowRight')
+  // Delete on a live binding clears it. On a new slot it must cancel without writing.
   await page.locator('#bind-MoveUp-0').waitFor()
   await page.locator('#bind-MoveUp-0').focus()
   await key('Enter')
@@ -503,6 +512,7 @@ async function replay(browser, scale) {
 
 async function run() {
   fs.mkdirSync(out, { recursive: true })
+  assert.ok(fs.existsSync(path.join(dist, 'index.html')), 'Build launcher/dist before replay')
   assert.equal(keys.MoveUp?.[0], 'W')
   assert.ok(singleKeyActions.length)
   const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH })
@@ -510,6 +520,7 @@ async function run() {
     report.chromium = browser.version()
     for (const scale of [1, 1.25]) await replay(browser, scale)
     assert.equal(new Set(report.frames.map((f) => f.frame)).size, 50)
+    assert.equal(report.samples.length, 2 * Object.values(probes).flat().length)
   } finally {
     await browser.close()
     fs.writeFileSync(path.join(out, 'launcher-fonts.json'), JSON.stringify(report, null, 2) + '\n')

@@ -1,12 +1,12 @@
 # Windows 整合版维护
 
-[upstreams.json](upstreams.json) 记录两个提交、Kerosene 发布包的 SHA-256 和整合版版本。启动器与运行时继续使用 VODKA 的构建编号。Kerosene 的 Git 补丁在编译前应用，保留它的原生绘制和键盘、手柄输入。VODKA 主题读取启动器的六套预设和自定义颜色。启动器与游戏界面优先使用 Segoe UI 和 Windows 中文字体。F4 由 ViceHook 排版，F9 和 F10 通过 Windows GDI 读取字形并缓存，缺字时使用内置的 Archivo 和 Noto Sans SC。VODKA 标识保留 Archivo 斜体。各面板按可用空间和 DPI 缩放。
+[upstreams.json](upstreams.json) 记录两个提交、Kerosene 发布包的 SHA-256 和整合版版本。启动器与运行时继续使用 VODKA 的构建编号。Kerosene 的 Git 补丁在编译前应用，保留它的原生绘制和键盘、手柄输入。VODKA 主题读取启动器的六套预设和自定义颜色。启动器与游戏界面优先使用 Segoe UI 和 Windows 中文字体。F4 由 ViceHook 使用 DirectWrite 排版。F9 和 F10 使用同样的 Segoe UI Semibold、DirectWrite 自动字体回退和灰度抗锯齿，按字符缓存，缺字时使用内置的 Archivo 和 Noto Sans SC。F4 和 F10 共用启动器的 Archivo 斜体标识。不同 Windows 字体包和 WebView 的字距与笔画仍可能不同。各面板按可用空间和 DPI 缩放。
 
 ## 界面与按键回放
 
 启动器、F4 的 VODKA 主题与 F10 使用 16 像素正文、14 像素说明和 24 像素标题作为基准。F4 和 F10 以 1920×1080 为基准按可用宽高缩放，F4 保留用户的字号和位置微调。F9 继续尊重性能面板的独立大小设置。其他自选的 Kerosene 皮肤保持原样。
 
-手动运行 [Menu interaction checks](../.github/workflows/ui.yml) 可下载回放的原始画面（PPM）。F4 通过固定版本的 Kerosene 模拟层加载实际菜单、输入处理和绘制代码，在 Windows 用 DirectWrite 重放绘制指令，检查预览、取消、确认和切换。F9 和 F10 在 Windows 上直接导出面板画面，性能数据为测试值，设置和改键使用隔离目录。这些检查不启动游戏，不能验证显卡合成、游戏抢键或玩家电脑的字体回退。
+手动运行 [Menu interaction checks](../.github/workflows/ui.yml) 可下载面板画面（PPM）和启动器截图（PNG）。启动器用 Chromium 运行实际前端，模拟本机接口，在 100% 和 125% 下记录操作与浏览器实际选用的字体（launcher-fonts.json）。F4 通过固定版本的 Kerosene 模拟层加载实际菜单、输入处理和绘制代码，在 Windows 用 DirectWrite 重放绘制指令，检查预览、取消、确认和切换。F9 和 F10 在 Windows 上直接导出面板画面，性能数据为测试值，设置和改键使用隔离目录。这些检查不启动游戏，不能验证显卡合成、游戏抢键或玩家电脑的字体回退。
 
 ## 简中维护
 

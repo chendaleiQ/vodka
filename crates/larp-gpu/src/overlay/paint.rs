@@ -46,9 +46,8 @@ pub(super) fn raster(panel: &Panel, look: Look) -> Picture {
     let edge = |col: u16| px(look.margin + u32::from(col) * CELL_W);
     let body = Font(Body, px(16));
     let small = Font(Body, px(14));
-    let title = Font(Bold, px(24));
+    let title = Font(Body, px(24));
     let menu = panel.rows.first().is_some_and(|r| r.band == Band::Title);
-    let label = Font(Bold, px(16));
     let mut y = top(panel, &look);
     pic.rect([one, one, width - one, height - one], 0, p.page());
     for row in &panel.rows {
@@ -80,11 +79,11 @@ pub(super) fn raster(panel: &Panel, look: Look) -> Picture {
                     let active = tab.tone == Tone::Value;
                     if active {
                         // Same text-width underline as the launcher's settings tabs.
-                        let mark = label.width(&tab.text).min(r - l);
+                        let mark = body.width(&tab.text).min(r - l);
                         let start = l + (r - l - mark) / 2;
                         pic.rect([start, b - px(5), start + mark, b - px(2)], one, p.accent);
                     }
-                    label.draw(
+                    body.draw(
                         &mut pic,
                         &tab.text,
                         [l, r, mid],
@@ -203,7 +202,7 @@ pub(super) fn raster(panel: &Panel, look: Look) -> Picture {
                             Left,
                             p.fg,
                         );
-                        label.draw(
+                        body.draw(
                             &mut pic,
                             &value.text,
                             [edge(value.column), l - px(20), mid],
@@ -250,7 +249,7 @@ pub(super) fn raster(panel: &Panel, look: Look) -> Picture {
                 for (i, span) in spans.iter().enumerate() {
                     let rate = i == 0;
                     let time = i > 0 && i + 1 == spans.len() && span.tone == Tone::Value;
-                    let font = if rate { title } else if time { label } else { body };
+                    let font = if rate { title } else { body };
                     let ink = if time { p.fg } else { tone(span.tone) };
                     font.draw(
                         &mut pic,
@@ -265,20 +264,20 @@ pub(super) fn raster(panel: &Panel, look: Look) -> Picture {
             Band::Progress => {
                 if let [name, count] = spans.as_slice() {
                     let x = right
-                        .saturating_sub(label.width(&count.text) + px(22))
+                        .saturating_sub(body.width(&count.text) + px(22))
                         .max(left);
                     title.draw(&mut pic, &name.text, [left, x, mid], Left, p.fg);
                     pic.rect([x, t + px(6), right, b - px(6)], px(8), p.selected_band());
-                    label.draw(&mut pic, &count.text, [x, right, mid], Center, p.accent);
+                    body.draw(&mut pic, &count.text, [x, right, mid], Center, p.accent);
                 }
             }
             Band::Plain => {
                 for (i, span) in spans.iter().enumerate() {
                     let last = i > 0 && i + 1 == spans.len();
-                    let font = if last { label } else if menu { small } else { body };
+                    let font = if menu && !last { small } else { body };
                     let mut x = if last { left } else { edge(span.column) };
                     let end = spans.get(i + 1).map_or(right, |next| {
-                        right.saturating_sub(label.width(&next.text) + px(8))
+                        right.saturating_sub(body.width(&next.text) + px(8))
                     });
                     // A swatch keeps the pool/graph association without
                     // using bright graph colours as text on light themes.

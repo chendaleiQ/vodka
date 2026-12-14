@@ -391,6 +391,14 @@ def check_patch(source):
         assert 'kAutoVodka[] = {VK_F4, VK_F3, VK_F2, VK_F11, 0,' in code
         assert '.link("First Person"' not in code and '.toggle("Check for Updates"' not in code
         assert 'ini.seti("update_check"' not in code
+        # VODKA's Archivo wordmark must use exactly the same mask in F4 and F10.
+        import struct
+        atlas = (ROOT / 'crates/larp-gpu/src/overlay/archivo.bin').read_bytes()
+        index = 2 * 95 * 6
+        offset, advance = struct.unpack_from('<IH', atlas, index)
+        mask = read('vodka.h').split('wordmark[] = {', 1)[1].split('};', 1)[0]
+        assert advance == 144 * 16
+        assert bytes(map(int, re.findall(r'\d+', mask))) == atlas[index + 6 + offset:]
         check_palette(work)
         if os.name != 'nt' and shutil.which('c++'):
             includes = ['-Isrc', '-I' + str(source / 'tests/sim/shim'), '-I' + str(source / 'sdk/vicehook/inc')]

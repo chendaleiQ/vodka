@@ -28,6 +28,8 @@ jobs:
           $env:VODKA_UI_CAPTURE_DIR = "$env:RUNNER_TEMP/frames"
           cargo test --locked -p larp-gpu -p larp-hle --lib capture_ui -- --test-threads=1
           if ($LASTEXITCODE) { throw 'Overlay input tests failed' }
+          cargo test --locked -p larp-gpu --lib windows_ui_font_produces_visible_grayscale_ink -- --nocapture
+          if ($LASTEXITCODE) { throw 'DirectWrite glyph test failed' }
           foreach ($name in 'f9-simple', 'f9-detail', 'f10-initial', 'f10-preview', 'f10-confirm', 'f10-cancel') {
             foreach ($height in 1080, 1440) {
               if (!(Test-Path "$env:VODKA_UI_CAPTURE_DIR/$name-$height.ppm")) { throw "Missing frame $name at $height" }

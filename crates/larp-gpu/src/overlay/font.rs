@@ -12,7 +12,7 @@ const LOGO: usize = 2 * ASCII;
 const COUNT: usize = LOGO + 1;
 const CHINESE: &[u8] = include_bytes!("chinese.bin");
 const CJK_COUNT: usize = CHINESE.len() / (4 + 36 * 36);
-const MAX_SIZE: usize = 144; // 36px display face at the maximum HUD scale.
+const MAX_SIZE: usize = 96; // 24px heading at the maximum HUD scale.
 
 struct Glyph {
     advance: f32,
@@ -37,24 +37,23 @@ fn glyph(ch: char, face: Face, size: usize) -> &'static Glyph {
     static SIZES: [OnceLock<Vec<OnceLock<Glyph>>>; MAX_SIZE + 1] =
         [const { OnceLock::new() }; MAX_SIZE + 1];
     let size = size.clamp(1, MAX_SIZE);
-    let bold = matches!(face, Face::Bold);
     let (ch, index) = if matches!(face, Face::Logo) {
         (ch, LOGO)
     } else if let Some(i) = (!ch.is_ascii()).then(|| chinese_index(ch)).flatten() {
-        (ch, COUNT + i + usize::from(bold) * CJK_COUNT)
+        (ch, COUNT + i)
     } else {
         let ch = if (' '..='~').contains(&ch) { ch } else { '?' };
-        (ch, ch as usize - 32 + usize::from(bold) * ASCII)
+        (ch, ch as usize - 32)
     };
     let cache = SIZES[size].get_or_init(|| {
-        (0..COUNT + 2 * CJK_COUNT)
+        (0..COUNT + CJK_COUNT)
             .map(|_| OnceLock::new())
             .collect()
     });
     cache[index].get_or_init(|| {
         #[cfg(windows)]
         if index != LOGO
-            && let Some(rendered) = native_font::render(ch, size, bold)
+            && let Some(rendered) = native_font::render(ch, size)
         {
             return rendered;
         }
@@ -103,7 +102,6 @@ fn glyph(ch: char, face: Face, size: usize) -> &'static Glyph {
 #[derive(Clone, Copy)]
 pub(super) enum Face {
     Body,
-    Bold,
     Logo,
 }
 
@@ -208,7 +206,20 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn windows_ui_font_produces_visible_grayscale_ink() {
-        let g = native_font::render('A', 16, false).unwrap();
-        assert!(g.mask.iter().any(|&a| a > 0 && a < 255));
+        for size in [9, 14, 16, 24, 32] {
+            let g = native_font::render('A', size).unwrap();
+            assert!(g.mask.iter().any(|&a| a > 0 && a < 255));
+            let space = native_font::render(' ', size).unwrap();
+            assert!(space.advance > 0.0 && space.advance < g.advance);
+            assert!(space.mask.is_empty());
+
+            // The crossbar of a T must be at the top regardless of DIB
+            // orientation, with its cap height centred on the logical row.
+            let t = native_font::render('T', size).unwrap();
+            let rows = t.mask.len() / t.width;
+            let ink = |y| t.mask[y * t.width..(y + 1) * t.width].iter().map(|&v| u32::from(v)).sum::<u32>();
+            assert!(ink(0).max(ink(1)) > ink(rows - 2).max(ink(rows - 1)));
+            assert!((t.top + rows as i32 / 2).abs() <= 2);
+        }
     }
 }
