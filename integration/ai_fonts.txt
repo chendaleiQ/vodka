@@ -1,0 +1,3 @@
+# Wheels for the Ubuntu 24.04 x86_64 Python 3.12 preparation job. No source builds.
+pillow==12.2.0 --hash=sha256:62f5409336adb0663b7caa0da5c7d9e7bdbaae9ce761d34669420c2a801b2780
+fonttools==4.64.0 --hash=sha256:66a83f93579fb3493e458c4449d1d566a7b2a1c7b19915cd0fa3c9b8b5a8540b --hash=sha256:4a05783ff54ce4c7a28f18e5772efdf63c219374bd9ffc55452182e1cef8be60

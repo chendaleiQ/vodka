@@ -2,9 +2,13 @@ name: VODKA + Kerosene
 
 on:
   schedule:
-    - cron: '23 */6 * * *'
+    - cron: '3,13,23,33,43,53 * * * *'
   workflow_dispatch:
     inputs:
+      exercise_ai:
+        description: '仅演练 AI 汉化、界面与冲突适配，跳过打包和发布'
+        type: boolean
+        default: false
       bump:
         description: 'Publish another patch even if neither upstream has changed'
         type: boolean
@@ -14,14 +18,29 @@ permissions:
   contents: read
 
 concurrency:
-  group: integrated-release
+  group: ${{ inputs.exercise_ai && 'integrated-exercise' || 'integrated-release' }}
   cancel-in-progress: false
 
 jobs:
+  exercise:
+    if: github.repository == 'chendaleiQ/vodka' && github.ref == 'refs/heads/main' && inputs.exercise_ai == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: python3 -B -m unittest discover -s integration -p 'test_*.py' -v
+      - name: Exercise Muse Ember 1.1 on two disposable upstreams
+        env:
+          OPENCODE_GO_API_KEY: ${{ secrets.OPENCODE_GO_API_KEY }}
+        run: python3 -B integration/exercise_ai.py
+
   prepare:
-    if: github.repository == 'chendaleiQ/vodka' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    if: github.repository == 'chendaleiQ/vodka' && github.ref == 'refs/heads/main' && inputs.exercise_ai != true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
     outputs:
       tag: ${{ steps.sync.outputs.tag }}
       commit: ${{ steps.sync.outputs.commit }}
@@ -34,11 +53,14 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - if: github.event_name == 'workflow_dispatch'
+        run: python3 -B -m unittest discover -s integration -p 'test_*.py' -v
       - name: Resolve both upstreams and merge in a temporary checkout
         id: sync
         env:
           GH_TOKEN: ${{ github.token }}
           BUMP: ${{ inputs.bump }}
+          OPENCODE_GO_API_KEY: ${{ secrets.OPENCODE_GO_API_KEY }}
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
@@ -178,7 +200,8 @@ jobs:
           git fetch --no-tags "$RUNNER_TEMP/candidate.bundle" HEAD
           test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE"
           git merge-base --is-ancestor "$GITHUB_SHA" "$CANDIDATE"
-          git diff --exit-code "$GITHUB_SHA" "$CANDIDATE" -- .github
+          git diff --exit-code "$GITHUB_SHA" "$CANDIDATE" -- .github integration \
+            ':(exclude)integration/upstreams.json' ':(exclude)integration/kerosene.patch' ':(exclude)integration/kerosene-zh.ini'
           test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
           cd release
           sha256sum VODKA-Setup.exe vodka-win64.zip Kerosene-source.zip | sort > "$RUNNER_TEMP/sums"

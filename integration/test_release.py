@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -24,17 +25,37 @@ class ReleaseTests(unittest.TestCase):
         old = self.pin
         plugin = dict(old['kerosene'], tag='v99.0.0-alpha', commit='7' * 40)
         with patch.object(sync, 'latest', side_effect=[old['vodka'], plugin]), \
-                patch.object(sync, 'stamp') as stamp, patch.object(sync, 'git', return_value='') as git:
+                patch.object(sync, 'maintain') as maintain, patch.object(sync, 'stamp') as stamp, \
+                patch.object(sync, 'git', return_value='') as git:
             new = sync.prepare()
             self.assertNotEqual(old['version'], new['version'])
             self.assertEqual(new['kerosene'], plugin)
+            maintain.assert_called_once()
+            self.assertEqual(maintain.call_args.args[1:3], (old, new))
+            self.assertEqual(maintain.call_args.args[4], [])
             stamp.assert_called_once_with(new, old)
             self.assertFalse(any(call.args[0] == 'merge' for call in git.call_args_list))
 
     def test_steady_state_is_idle(self):
         with patch.object(sync, 'latest', side_effect=[self.pin['vodka'], self.pin['kerosene']]), \
-                patch.object(sync, 'stamp') as stamp, patch.object(sync, 'git', return_value=''):
+                patch.object(sync, 'maintain') as maintain, patch.object(sync, 'stamp') as stamp, \
+                patch.object(sync, 'git', return_value=''):
             self.assertEqual(sync.prepare(), self.pin)
+            maintain.assert_not_called()
+            stamp.assert_not_called()
+
+    def test_adaptation_failure_keeps_the_previous_release(self):
+        plugin = dict(self.pin['kerosene'], tag='v99.0.0-alpha')
+        def git(*args):
+            self.assertNotIn('OPENCODE_GO_API_KEY', os.environ)
+            self.assertNotIn(args[0], ('commit', 'push'))
+            return ''
+        with (patch.dict(os.environ, OPENCODE_GO_API_KEY='fixture'),
+              patch.object(sync, 'latest', side_effect=[self.pin['vodka'], plugin]),
+              patch.object(sync, 'git', side_effect=git), patch.object(sync, 'stamp') as stamp,
+              patch.object(sync, 'maintain', side_effect=ValueError('review'))):
+            with self.assertRaisesRegex(ValueError, 'review'):
+                sync.prepare()
             stamp.assert_not_called()
 
     def test_versions_match(self):

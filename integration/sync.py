@@ -12,6 +12,9 @@ from pathlib import Path
 import re
 import subprocess
 
+from ai_maintain import adapt as maintain
+from ai_model import Muse
+
 LOCK = Path('integration/upstreams.json')
 VODKA = 'skuza-oss/vodka'
 KEROSENE = 'ACDevkit/Kerosene'
@@ -96,6 +99,7 @@ def changed(old, new):
 
 
 def prepare(force=False):
+    client = Muse(os.environ.pop('OPENCODE_GO_API_KEY', None))
     if git('status', '--porcelain'):
         raise RuntimeError('Start from a clean checkout')
     old = json.loads(LOCK.read_text())
@@ -117,7 +121,13 @@ def prepare(force=False):
         result = subprocess.run(['git', 'merge', '--no-ff', '--no-commit', vodka['commit']])
         if result.returncode not in (0, 1) or not Path('.git/MERGE_HEAD').exists():
             raise RuntimeError('Could not start release merge')
-        git('restore', '--source=HEAD', '--staged', '--worktree', '--', '.github', 'integration')
+        # Never give the model version files. stamp() verifies the previous
+        # fork-only edit and regenerates these from the exact upstream revision.
+        git('restore', '--source=HEAD', '--staged', '--worktree', '--',
+            '.github', 'integration', *VERSIONS, 'CHANGELOG.md')
+    if core_update or plugin_update:
+        conflicts = git('diff', '--name-only', '--diff-filter=U', '-z').rstrip('\0')
+        maintain(Path.cwd(), old, pin, client, conflicts.split('\0') if conflicts else [])
     stamp(pin, old)
     git('add', '--', *VERSIONS, 'CHANGELOG.md', str(LOCK))
     conflicts = git('diff', '--name-only', '--diff-filter=U')
