@@ -358,7 +358,11 @@ mod tests {
 
     #[test]
     fn ordinary_local_model_is_pinned_and_still_requires_a_signature() {
-        let root = std::env::temp_dir().join(format!("larp-nr-path-{}", std::process::id()));
+        // Windows may expose TEMP through a short name or a junction. Test a
+        // direct model directory next to the test binary, as in a local install.
+        let root = std::env::current_exe()
+            .unwrap()
+            .with_file_name(format!("larp-nr-path-{}", std::process::id()));
         std::fs::create_dir(&root).unwrap();
         let path = root.join(RUNTIME);
         std::fs::write(&path, b"unsigned model").unwrap();
