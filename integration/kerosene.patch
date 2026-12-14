@@ -136,7 +136,7 @@ index 2cbaa10..1a40b94 100644
      world::reset();
      sandbox::reset();
 diff --git a/src/settings.cpp b/src/settings.cpp
-index 2076c7e..f29aca5 100644
+index 2076c7e..ff9dcb8 100644
 --- a/src/settings.cpp
 +++ b/src/settings.cpp
 @@ -2,6 +2,7 @@
@@ -166,16 +166,20 @@ index 2076c7e..f29aca5 100644
      ui::Settings& s = ui::settings;
      s.language = i18n::language();
      s.x = std::max(0.f, std::min(0.75f, ini.getf("menu_x", s.x)));
-@@ -258,8 +262,6 @@ void load() {
+@@ -257,9 +261,10 @@ void load() {
+     s.width = std::max(0.20f, std::min(0.34f, ini.getf("menu_width", s.width)));
      ui::reloadThemes();
      s.accent = std::max(0, std::min(ui::themeCount() - 1, ini.geti("accent", s.accent)));
++    // Migrate the old automatic holiday default. Once saved here, even an explicit Christmas choice sticks.
++    if (s.accent == ui::kChristmasAccent && ini.get("theme_file").empty() && !ini.geti("vodka_theme", 0))
++        s.accent = ui::kLauncherAccent;
      if (int t = ui::themeByFile(ini.get("theme_file")); t >= 0) s.accent = t;  // custom themes are kept by file name
 -    // The 2026 holiday edition starts in the Christmas theme once; a theme picked after that is kept.
 -    if (!ini.geti("holiday_2026", 0)) s.accent = ui::kChristmasAccent;
      s.showLogo = ini.geti("show_logo", s.showLogo) != 0;
      // 0.11.1: off by default, for everyone once: it repainted the whole overlay 20 times a second while the menu was open.
      // Kept as snow2, so a settings.ini that saved snow=1 under the old default doesn't turn it back on; switching it on
-@@ -270,10 +272,10 @@ void load() {
+@@ -270,10 +275,10 @@ void load() {
      s.textNudge = std::max(-0.3f, std::min(0.3f, ini.getf("text_nudge", s.textNudge)));
      s.experimental = ini.geti("experimental", s.experimental) != 0;
      s.newTags = ini.geti("new_tags", s.newTags) != 0;
@@ -187,7 +191,7 @@ index 2076c7e..f29aca5 100644
          if (h == ui::Hotkey::ReloadPlugins) continue;  // ViceHook's key, kept in ViceHook.ini
          const std::string v = util::lower(util::trim(ini.get(ui::hotkeyIniKey(h), "auto")));
          if (v == "none" && h != ui::Hotkey::Menu) {  // 0.11.0: no key (Esc on its row); the menu always has one
-@@ -287,6 +289,7 @@ void load() {
+@@ -287,6 +292,7 @@ void load() {
      }
      for (int i = 0; i < int(ui::Hotkey::Count); ++i) {  // pad combos (0.11.0): two buttons, RB+Left; none / auto: 0
          const ui::Hotkey h = ui::Hotkey(i);
@@ -195,7 +199,15 @@ index 2076c7e..f29aca5 100644
          const std::string v = util::lower(util::trim(ini.get(padIniKey(h).c_str(), "none")));
          s.pads[i] = (v.empty() || v == "none" || v == "auto") ? 0 : ui::padComboFromName(v);
          if (s.pads[i] && ui::reservedPad(s.pads[i], nullptr)) s.pads[i] = 0;
-@@ -331,26 +334,24 @@ void save() {
+@@ -324,6 +330,7 @@ void save() {
+     ini.setf("menu_y", s.y);
+     ini.setf("menu_width", s.width);
+     ini.seti("accent", s.accent);
++    ini.seti("vodka_theme", 1);
+     ini.set("theme_file", ui::themeFile(s.accent));
+     ini.seti("holiday_2026", 1);
+     ini.seti("show_logo", s.showLogo);
+@@ -331,26 +338,24 @@ void save() {
      ini.seti("show_hints", s.showHints);
      ini.seti("pricedown_headings", s.pricedown);
      ini.set("language", s.language.empty() ? "en-US" : s.language);
@@ -226,7 +238,7 @@ index 2076c7e..f29aca5 100644
                           "# Pad combos (menu_pad, clean_pad, ...: two buttons held together): two of A B X Y LB RB LT RT LS RS\n"
                           "# View Menu Up Down Left Right, as RB+Left; none (menu_pad: auto, RB+Left). Not RB+Right (ViceMenu's).\n"
                           "# Reload Plugins: its key is ViceHook's own (ViceHook.ini beside ViceHook.dll: [keys] reload_key=Insert, or\n"
-@@ -406,25 +407,11 @@ int buildMenu() {
+@@ -406,25 +411,11 @@ int buildMenu() {
                  ui::settings.pads[i] = keep.pads[i];
              }
              ui::settings.newTags = keep.newTags;
@@ -253,7 +265,7 @@ index 2076c7e..f29aca5 100644
          .link("Addon Settings", addons::settingsMenu(), "Switch addons on and off, rescan for new ones, their limits.")
          .link("Diagnostics", diag, "What this game build supports, checked live.")
          .action("Reload Data Files", "Re-read vehicles.txt, peds.txt, bookmarks.txt and locations.txt from the Kerosene folder.", [] {
-@@ -439,7 +426,6 @@ int buildMenu() {
+@@ -439,7 +430,6 @@ int buildMenu() {
              freecam::setActive(false);
              noclip::off();
              spooner::off();
@@ -261,7 +273,7 @@ index 2076c7e..f29aca5 100644
              player::reset();
              world::reset();
              sandbox::reset();
-@@ -455,13 +441,12 @@ int buildMenu() {
+@@ -455,13 +445,12 @@ int buildMenu() {
      ui::get(id)
          .link("Appearance", appearanceM, "Position, size, colours and themes, the banner, snow, key hints, the heading font.")
          .list("Language", &g_languageChoice, i18n::languages(), "Saved to settings.ini; reload the plugin for the new language to take effect.", [] {
@@ -277,7 +289,7 @@ index 2076c7e..f29aca5 100644
          .link("Key Bindings", bindM, "Any key, a combination such as Alt+E, or two pad buttons run any row of the menu with "
                "the menu closed: Speed Boost, God Mode, a list's next option, a page to open. Add Binding, go to the row, "
                "press Enter, then the key.")
-@@ -500,7 +485,6 @@ int buildMenu() {
+@@ -500,7 +489,6 @@ int buildMenu() {
              freecam::setActive(false);
              noclip::off();
              spooner::off();
@@ -285,7 +297,7 @@ index 2076c7e..f29aca5 100644
              player::reset();
              world::reset();
              sandbox::reset();
-@@ -522,6 +506,7 @@ int buildMenu() {
+@@ -522,6 +510,7 @@ int buildMenu() {
      ui::get(keysM).rebuild = [](ui::Menu& m) {
          for (int i = 0; i < int(ui::Hotkey::Count); ++i) {
              const ui::Hotkey h = ui::Hotkey(i);
@@ -293,7 +305,7 @@ index 2076c7e..f29aca5 100644
              if (h == ui::Hotkey::ReloadPlugins) {  // ViceHook's own key (0.11.0)
                  m.action(ui::hotkeyLabel(h),
                           "ViceHook's key that unloads every plugin and loads them again (Insert until you change it; kept "
-@@ -548,18 +533,11 @@ int buildMenu() {
+@@ -548,18 +537,11 @@ int buildMenu() {
                  m.markNew("0.11.0");
              if (h == ui::Hotkey::Spooner) m.markNew("0.12.0");  // Kyuhl's #106
          }
@@ -505,7 +517,7 @@ index 8e0f4db..31adbd8 100644
  }
  }  // namespace
 diff --git a/src/ui.cpp b/src/ui.cpp
-index fab3de7..eebded9 100644
+index fab3de7..5e762c7 100644
 --- a/src/ui.cpp
 +++ b/src/ui.cpp
 @@ -8,6 +8,7 @@
@@ -643,7 +655,50 @@ index fab3de7..eebded9 100644
          case B_TOGGLE: {
              // The menu hotkey, or its pad combo (RB + d-pad LEFT unless you picked another; ViceMenu uses RB + d-pad right).
              const bool pad = !g_capturing && padComboHeld(menuPad);
-@@ -2077,6 +2118,29 @@ void badge(const char* txt, float right, float cy, uint32_t col, uint32_t textCo
+@@ -1914,15 +1955,22 @@ void activate(Item& it) {
+
+ void navigate() {
+     if (g_nav.empty()) return;
++    const bool launcher = settings.accent == kLauncherAccent;
++    if (launcher && g_btn[B_BACK].pressed) { pop(); return; }
++    // A confirmation owns this frame. Never repeat a switch while a direction is held.
++    auto step = [launcher](Btn key, bool toggle = false) {
++        if (launcher && g_btn[B_SELECT].pressed) return false;
++        return launcher && toggle ? g_btn[key].pressed : g_btn[key].fired;
++    };
+     Frame& f = g_nav.back();
+     std::vector<Item>& items = get(f.menu).items;
+     const int n = int(items.size());
+     if (n > 0) {
+-        if (g_btn[B_UP].fired) {
++        if (step(B_UP)) {
+             if (f.sel > 0) f.sel--;
+             else if (g_btn[B_UP].pressed) { f.sel = n - 1; g_snap = true; }
+         }
+-        if (g_btn[B_DOWN].fired) {
++        if (step(B_DOWN)) {
+             if (f.sel < n - 1) f.sel++;
+             else if (g_btn[B_DOWN].pressed) { f.sel = 0; g_snap = true; }
+         }
+@@ -1946,13 +1994,13 @@ void navigate() {
+         }
+         if (it.adjustable()) {
+             // One of the two: an adjustment may refresh the page, and `it` is gone after that.
+-            if (g_btn[B_LEFT].fired) adjust(it, -1);
+-            else if (g_btn[B_RIGHT].fired) adjust(it, +1);
++            if (step(B_LEFT, it.type == Type::Toggle)) adjust(it, -1);
++            else if (step(B_RIGHT, it.type == Type::Toggle)) adjust(it, +1);
+         } else if (n > th::MaxVisible) {
+             // Long lists: Left / Right jump a page.
+             int page = th::MaxVisible - 1;
+-            if (g_btn[B_LEFT].fired) { f.sel = std::max(0, f.sel - page); g_snap = true; }
+-            if (!it.onRight && g_btn[B_RIGHT].fired) { f.sel = std::min(n - 1, f.sel + page); g_snap = true; }
++            if (step(B_LEFT)) { f.sel = std::max(0, f.sel - page); g_snap = true; }
++            if (!it.onRight && step(B_RIGHT)) { f.sel = std::min(n - 1, f.sel + page); g_snap = true; }
+             clampScroll(f, n);
+         }
+         if (g_btn[B_SELECT].pressed && g_pick && items[size_t(f.sel)].type != Type::Link) {
+@@ -2077,6 +2125,117 @@ void badge(const char* txt, float right, float cy, uint32_t col, uint32_t textCo
      text(txt, right - w * 0.5f + PX(1), cy, th::TextSmall - 0.001f, textCol ? textCol : col, 1);
  }
 
@@ -670,48 +725,98 @@ index fab3de7..eebded9 100644
 +    if (height > 2 * from) rect(x, y + PY(from), w, PY(height - 2 * from), color);
 +}
 +
++// F10's logical pixels, scaled to the current window and the available F4 row.
++// All adjustable rows share a value column even when their text changes.
++float launcherValue(const Item& it, float left, float right, float cy, bool sel) {
++    using P = vodka::Palette;
++    const auto& p = vodka::palette();
++    const float width = right - left;
++    const float scale = std::min(g_winH / 1080.f, width * g_winW / 300.f);
++    auto dx = [scale](float n) { return PX(n * scale); };
++    auto dy = [scale](float n) { return PY(n * scale); };
++    auto radius = [scale](float n) { return std::max(1, int(std::round(n * scale))); };
++    const float column = right - std::min(width * 0.46f, dx(240));
++    const float gap = dx(10);
++    const uint32_t surface = sel ? p[P::Hover] : p[P::Surface];
++    auto chip = [&](const std::string& value, float end, uint32_t bg, uint32_t fg) {
++        const float pad = dx(8);
++        const auto label = fit(value, end - column - pad * 2, th::TextSmall);
++        const float w = estW(label, th::TextSmall) + pad * 2;
++        roundedBox(end - w, cy - dy(12), w, dy(24), radius(6), bg);
++        text(label, end - w * 0.5f, cy, th::TextSmall, fg, 1);
++        return end - w - gap;
++    };
++    if (it.badge == Badge::NA) return chip(i18n::tr("N/A"), right, p[P::Surface], p[P::Warn]);
++    float end = column - gap;
++    switch (it.type) {
++    case Type::List: {
++        const float h = th::RowH - dy(6);
++        roundedBox(column, cy - h * 0.5f, right - column, h, radius(6), surface);
++        text(fit(valueText(it), right - column - dx(24), th::TextRow),
++             column + dx(12), cy, th::TextRow, p[P::Fg], 0);
++        break;
++    }
++    case Type::Toggle: {
++        const bool on = *it.b;
++        const auto edge = LerpColor(p[P::Hover], p[P::Fg], 0.18f);
++        roundedBox(column, cy - dy(12), dx(42), dy(24), radius(12), on ? p[P::Accent] : edge);
++        if (!on) roundedBox(column + dx(1), cy - dy(11), dx(40), dy(22), radius(11), p[P::Hover]);
++        roundedBox(column + dx(on ? 21 : 3), cy - dy(9), dx(18), dy(18), radius(9), on ? p[P::Ink] : p[P::Muted]);
++        const float x = column + dx(54);
++        text(fit(i18n::tr(on ? "ON" : "OFF"), right - x, th::TextRow), x, cy, th::TextRow, p[P::Fg], 0);
++        break;
++    }
++    case Type::Int:
++    case Type::Float: {
++        const std::string value = valueText(it);
++        const float trackEnd = right - dx(7);
++        const float trackX = column + std::max((right - column) * 0.42f, dx(76));
++        const float valueEnd = trackX - dx(20);
++        // A long formatted number can borrow label space before shrinking.
++        const float room = valueEnd - (column - dx(36));
++        const float size = th::TextRow * std::min(1.f, room / std::max(PX(1), estW(value, th::TextRow)));
++        text(value, valueEnd, cy, size, p[P::Accent], 2);
++        end = std::min(column, valueEnd - estW(value, size)) - gap;
++        const float fill = std::clamp(fraction(it), 0.f, 1.f) * (trackEnd - trackX);
++        roundedBox(trackX, cy - dy(2), trackEnd - trackX, dy(4), radius(2), p[P::Strong]);
++        if (fill > 0.f) roundedBox(trackX, cy - dy(2), fill, dy(4), radius(2), p[P::Accent]);
++        roundedBox(trackX + fill - dx(7), cy - dy(7), dx(14), dy(14), radius(7), p[P::Fg]);
++        break;
++    }
++    case Type::Link:
++    case Type::Action:
++    case Type::Info: {
++        end = right;
++        if (it.type == Type::Link) {
++            text("›", right, cy, th::TextRow * 1.3f, sel ? p[P::Accent] : p[P::Muted], 2);
++            end -= dx(20);
++        }
++        const auto value = valueText(it);
++        if (value.empty()) break;
++        if (it.type == Type::Action) {
++            end = chip(value, end, surface, p[P::Fg]);
++        } else {
++            const auto label = fit(value, end - column - dx(14), th::TextSmall);
++            const float x = end - estW(label, th::TextSmall);
++            text(label, x, cy, th::TextSmall, p[P::Muted], 0);
++            roundedBox(x - dx(14), cy - dy(3), dx(6), dy(6), radius(3), p[P::Muted]);
++            end = x - dx(14) - gap;
++        }
++        break;
++    }
++    }
++    if (it.badge == Badge::Exp) {
++        const auto label = fit(i18n::tr("EXP"), (end - left) * 0.4f, th::TextSmall);
++        text(label, end, cy, th::TextSmall, p[P::Warn], 2);
++        end -= estW(label, th::TextSmall) + gap;
++    }
++    return end;
++}
++
  // Draws the right side of a row; returns where the label must end.
  float drawValue(const Item& it, float right, float rowY, float cy, bool sel) {
      const uint32_t acc = accent();
-@@ -2089,6 +2153,17 @@ float drawValue(const Item& it, float right, float rowY, float cy, bool sel) {
-     switch (it.type) {
-     case Type::Toggle: {
-         bool on = *it.b;
-+        if (settings.accent == kLauncherAccent) {
-+            const float tx = right - PX(42);
-+            using P = vodka::Palette;
-+            const auto& p = vodka::palette();
-+            const auto edge = LerpColor(p[P::Hover], p[P::Fg], 0.18f);
-+            roundedBox(tx, cy - PY(12), PX(42), PY(24), 12, on ? acc : edge);
-+            if (!on) roundedBox(tx + PX(1), cy - PY(11), PX(40), PY(22), 11, p[P::Hover]);
-+            roundedBox(tx + PX(on ? 21 : 3), cy - PY(9), PX(18), PY(18), 9, on ? p[P::Ink] : p[P::Muted]);
-+            end = tx - PX(10);
-+            break;
-+        }
-         float tw = PX(30), tht = PY(14), tx = right - tw, ty = cy - tht * 0.5f;
-         rect(tx, ty, tw, tht, on ? WithA(th::On, 0x48) : th::TrackOff);
-         rect(tx, ty, tw, PY(1), on ? WithA(th::On, 0x90) : 0xFFFFFF18);
-@@ -2102,6 +2177,19 @@ float drawValue(const Item& it, float right, float rowY, float cy, bool sel) {
-     case Type::Int:
-     case Type::Float: {
-         float bw = th::SliderBoxW, bx = right - bw, t = fraction(it);
-+        if (settings.accent == kLauncherAccent) {
-+            const std::string value = valueText(it);
-+            const float valueW = std::max(PX(54), estW(value, th::TextRow));
-+            const float trackW = std::min(PX(96), settings.width * 0.2f);
-+            const float trackX = right - valueW - PX(16) - trackW;
-+            const float fill = std::clamp(t, 0.f, 1.f) * trackW;
-+            rect(trackX, cy - PY(2), trackW, PY(4), th::TrackOff);
-+            if (fill > 0.f) rect(trackX, cy - PY(2), fill, PY(4), acc);
-+            roundedBox(trackX + fill - PX(7), cy - PY(7), PX(14), PY(14), 7, th::Text);
-+            text(value, right, cy, th::TextRow, sel ? th::TextSel : th::TextDim, 2);
-+            end = trackX - PX(16);
-+            break;
-+        }
-         uint32_t chev = sel ? acc : th::TextMuted;
-         text("<", bx, cy, th::TextRow, t <= 0.0001f ? WithA(chev, 0x40) : chev, 0);
-         text(">", right, cy, th::TextRow, t >= 0.9999f ? WithA(chev, 0x40) : chev, 2);
-@@ -2166,6 +2254,28 @@ std::string breadcrumb(float maxW) {
+@@ -2166,6 +2325,29 @@ std::string breadcrumb(float maxW) {
  }
 
  void footerCell(const char* t, float x, float w, float cy, bool active) {
@@ -721,16 +826,17 @@ index fab3de7..eebded9 100644
 +        const auto colon = hint.find(':');
 +        const auto at = colon == hint.npos ? hint.find("：") : colon;
 +        const float size = th::TextFooter, center = x + w * 0.5f;
++        const float unit = std::min(PX(g_winH / 1080.f), w / 130.f);
 +        if (at != hint.npos) {
 +            const std::string key = util::trim(hint.substr(0, at));
 +            const std::string label = util::trim(hint.substr(at + (colon == hint.npos ? 3 : 1)));
-+            const float scale = std::min(1.f, (w - PX(22)) / std::max(PX(1), estW(key, size) + estW(label, size)));
++            const float scale = std::min(1.f, (w - unit * 30) / std::max(PX(1), estW(key, size) + estW(label, size)));
 +            const float sz = size * scale;
-+            const float kw = estW(key, sz) + PX(10), lw = estW(label, sz);
-+            const float left = center - (kw + PX(5) + lw) * 0.5f;
++            const float kw = estW(key, sz) + unit * 16, lw = estW(label, sz);
++            const float left = center - (kw + unit * 7 + lw) * 0.5f;
 +            roundedBox(left, cy - size * 0.8f, kw, size * 1.6f, 6, vodka::palette()[vodka::Palette::Hover]);
 +            text(key, left + kw * 0.5f, cy, sz, active ? th::Text : th::TextMuted, 1);
-+            text(label, left + kw + PX(5), cy, sz, active ? th::TextDim : th::TextMuted, 0);
++            text(label, left + kw + unit * 7, cy, sz, active ? th::TextDim : th::TextMuted, 0);
 +            return;
 +        }
 +        const float scale = std::min(1.f, (w - PX(6)) / std::max(PX(1), estW(hint, size)));
@@ -740,7 +846,7 @@ index fab3de7..eebded9 100644
      text(t, x + w * 0.5f, cy, th::TextFooter, active ? th::TextDim : WithA(th::TextMuted, 0x70), 1);
  }
 
-@@ -2362,33 +2472,47 @@ void edges(float x, float y, float w, float bh) {
+@@ -2362,33 +2544,47 @@ void edges(float x, float y, float w, float bh) {
  }
  }  // namespace xmas
 
@@ -784,7 +890,7 @@ index fab3de7..eebded9 100644
 +            text("KEROSENE", tx + tag * 0.5f, cy, size, vodka::palette()[vodka::Palette::Ink], 1);
 +        } else {
 +            text("Kerosene", left, cy, th::TextRow, th::Text, 0);
-         }
++        }
 +        const std::string version = "v" KEROSENE_VERSION_STRING;
 +        if (!settings.showLogo || tx + tag + PX(8) + estW(version, size) < right)
 +            text(version, right, cy, size, th::TextDim, 2);
@@ -804,7 +910,7 @@ index fab3de7..eebded9 100644
 +            text(breadcrumb(space - estW(filter, size) - PX(8)), left, y + th::CrumbH * 0.5f, size, th::TextDim, 0);
 +            text(filter, right, y + th::CrumbH * 0.5f, size, acc, 2);
 +            y += th::CrumbH;
-+        }
+         }
 +        return;
      }
 +    const bool builtinXmas = settings.accent == kChristmasAccent;
@@ -812,7 +918,7 @@ index fab3de7..eebded9 100644
      vgrad(x, y, w, th::BannerH, builtinXmas ? xmas::BannerTop : th::BannerTop, builtinXmas ? xmas::BannerBottom : th::BannerBottom);
      if (g_look.banner >= 0) drawImage(g_look.banner, x, y, w, th::BannerH, g_alpha * g_look.bannerAlpha);
      // The holiday banner (0.11.0): its pictures when Kerosene\xmas has them, else the plain snow.
-@@ -2483,6 +2607,35 @@ void drawMenu() {
+@@ -2483,6 +2679,35 @@ void drawMenu() {
          text("\"" + fit(m.filter, 0.07f, th::TextSmall) + "\"", x + w - th::PadX, y + th::CrumbH * 0.5f, th::TextSmall, acc2, 2);
      y += th::CrumbH;
 
@@ -848,7 +954,7 @@ index fab3de7..eebded9 100644
      // 4. Rows
      const int vis = std::min(n, th::MaxVisible);
      const float listH = float(std::max(vis, 1)) * th::RowH;
-@@ -2493,7 +2646,15 @@ void drawMenu() {
+@@ -2493,7 +2718,15 @@ void drawMenu() {
          text(i18n::tr(m.filter.empty() ? "(empty)" : "(no matches)"), x + w * 0.5f, y + th::RowH * 0.5f, th::TextRow, th::TextMuted, 1);
      } else {
          float hy = y + g_hl * th::RowH;
@@ -865,20 +971,45 @@ index fab3de7..eebded9 100644
          else hgrad(x, hy, w, th::RowH, WithA(selc, 0x58), WithA(selc, 0x1C));
          if (g_look.selBar) {
              rect(x, hy, PX(4), th::RowH, selc);
-@@ -2506,10 +2667,10 @@ void drawMenu() {
+@@ -2506,22 +2739,31 @@ void drawMenu() {
              bool sel = idx == f.sel;
              float rowY = y + float(i) * th::RowH, cy = rowY + th::RowH * 0.5f;
              if (!sel && (idx & 1) && g_look.stripes) rect(x, rowY, w, th::RowH, th::RowStripe);
 -            float lx = x + th::PadX + (sel ? PX(4) : 0.f);
+-            float end = drawValue(it, right, rowY, cy, sel);
 +            float lx = x + th::PadX + (sel && !launcher ? PX(4) : 0.f);
-             float end = drawValue(it, right, rowY, cy, sel);
++            float end = launcher ? launcherValue(it, lx, right, cy, sel) : drawValue(it, right, rowY, cy, sel);
              uint32_t col = it.badge == Badge::NA ? th::TextMuted : sel ? th::TextSel : th::Text;
 -            if (it.type == Type::Info && !sel) col = th::TextDim;
 +            if (it.type == Type::Info && !sel && it.badge != Badge::NA) col = th::TextDim;
              // NEW tags: a pill after the name (the row, or the new page it opens), else a dot (something new further in).
              const bool linkTarget = it.type == Type::Link && it.target >= 0 && it.target < int(g_menus.size());
-             const bool pill = rowIsNew(f.menu, it) || (linkTarget && pageIsNew(it.target));
-@@ -2530,8 +2691,8 @@ void drawMenu() {
+-            const bool pill = rowIsNew(f.menu, it) || (linkTarget && pageIsNew(it.target));
+-            const bool dot = !pill && linkTarget && tagsOn() && pageHasNewInside(it.target);
++            bool pill = rowIsNew(f.menu, it) || (linkTarget && pageIsNew(it.target));
++            bool dot = !pill && linkTarget && tagsOn() && pageHasNewInside(it.target);
+             const uint32_t newCol = th::New ? th::New : acc;
+             static const std::string s_new = "NEW";
+             const std::string newTxt = pill ? i18n::tr(s_new) : std::string();
++            if (launcher && pill && end - lx < estW(newTxt, th::TextSmall) + PX(16) + estW("...", th::TextRow) * 3) {
++                pill = false;
++                dot = true;
++            }
+             const float tagW = pill ? estW(newTxt, th::TextSmall) + PX(10) + PX(6) : dot ? PX(11) : 0.f;
+             const std::string shown = fit(it.label, end - lx - tagW, th::TextRow);
+             text(shown, lx, cy, th::TextRow, col, 0);
+             const float after = lx + estW(shown, th::TextRow) + PX(6);
+-            if (pill) badge(newTxt.c_str(), after + estW(newTxt, th::TextSmall) + PX(10), cy, newCol, sel ? th::TextSel : 0);  // white on the selection
++            if (launcher && pill) {
++                const float tw = tagW - PX(6);
++                roundedBox(after, cy - th::TextSmall * 0.8f, tw, th::TextSmall * 1.6f, 6, vodka::palette()[vodka::Palette::Surface]);
++                text(newTxt, after + tw * 0.5f, cy, th::TextSmall, newCol, 1);
++            } else if (launcher && dot) roundedBox(after, cy - PY(2.5f), PX(5), PY(5), 3, newCol);
++            else if (pill) badge(newTxt.c_str(), after + estW(newTxt, th::TextSmall) + PX(10), cy, newCol, sel ? th::TextSel : 0);  // white on the selection
+             else if (dot) rect(after, cy - PY(2.5f), PX(5), PY(5), newCol);
+         }
+         if (scroll) {
+@@ -2530,8 +2772,8 @@ void drawMenu() {
              float thumbY = ty + (tH - thumbH) * float(f.top) / float(n - vis);
              rect(tx, ty, PX(3), tH, th::Track);
              rect(tx, thumbY, PX(3), thumbH, acc);
@@ -889,7 +1020,7 @@ index fab3de7..eebded9 100644
          }
      }
      y += listH;
-@@ -2569,8 +2730,11 @@ void drawMenu() {
+@@ -2569,8 +2811,11 @@ void drawMenu() {
      float descH = PY(12) + lineH * float(std::max<size_t>(lines.size(), 1));
      rect(x, y, w, descH, th::DescBg);
      if (g_look.description >= 0) drawImage(g_look.description, x, y, w, descH, g_alpha);
@@ -903,7 +1034,7 @@ index fab3de7..eebded9 100644
      for (size_t i = 0; i < lines.size(); ++i)
          text(lines[i], x + th::PadX + PX(4), y + PY(6) + lineH * (float(i) + 0.5f), descSize, th::TextDim, 0);
      y += descH;
-@@ -2585,14 +2749,18 @@ void drawMenu() {
+@@ -2585,14 +2830,18 @@ void drawMenu() {
          float fh = th::FooterRowH;
          rect(x, y, w, fh * 2.f + PY(4), th::FooterBg);
          if (g_look.footer >= 0) drawImage(g_look.footer, x, y, w, fh * 2.f + PY(4), g_alpha);
@@ -924,7 +1055,7 @@ index fab3de7..eebded9 100644
              footerCell((keyName(hotkey(Hotkey::Menu)) + ": " + i18n::tr("Close")).c_str(), x + w * 2.f / 3.f, w / 3.f, r2, true);
          } else {
              footerCell(i18n::tr("D-Pad: Navigate").c_str(), x, w * 0.5f, r1, true);
-@@ -2618,7 +2786,8 @@ void drawMenu() {
+@@ -2618,7 +2867,8 @@ void drawMenu() {
          }
          y += fh * 2.f + PY(4);
      } else {
@@ -934,18 +1065,25 @@ index fab3de7..eebded9 100644
          y += PY(2);
      }
      s_lastH = y - menuTop;
-@@ -2635,9 +2804,9 @@ void drawMenu() {
+@@ -2635,12 +2885,14 @@ void drawMenu() {
      if (g_text.active) {
          float bw = w - PX(24), bh = PY(84), bx = x + PX(12), by = settings.y + th::BannerH + th::TitleH + PY(40);
          rect(bx - PX(2), by - PY(2), bw + PX(4), bh + PY(4), acc);
 -        rect(bx, by, bw, bh, 0x0B0814FA);
-+        rect(bx, by, bw, bh, launcher ? th::Panel : 0x0B0814FA);
-         text(g_text.prompt, bx + PX(12), by + PY(18), th::TextSmall, th::TextDim, 0);
+-        text(g_text.prompt, bx + PX(12), by + PY(18), th::TextSmall, th::TextDim, 0);
 -        rect(bx + PX(12), by + PY(32), bw - PX(24), PY(28), 0x1A1428FF);
++        rect(bx, by, bw, bh, launcher ? th::Panel : 0x0B0814FA);
++        text(launcher ? fit(g_text.prompt, bw - PX(24), th::TextSmall) : g_text.prompt, bx + PX(12), by + PY(18), th::TextSmall, th::TextDim, 0);
 +        rect(bx + PX(12), by + PY(32), bw - PX(24), PY(28), launcher ? vodka::palette()[vodka::Palette::Surface] : 0x1A1428FF);
          bool caret = std::fmod(util::now(), 1.0) < 0.55;
          text(fit(g_text.value, bw - PX(48), th::TextRow) + (caret ? "|" : " "), bx + PX(20), by + PY(46), th::TextRow, th::TextSel, 0);
-         text(i18n::tr("Type or Ctrl+V to paste, Enter to save, Esc to cancel"), bx + bw - PX(12), by + PY(74), th::TextFooter, th::TextMuted, 2);
+-        text(i18n::tr("Type or Ctrl+V to paste, Enter to save, Esc to cancel"), bx + bw - PX(12), by + PY(74), th::TextFooter, th::TextMuted, 2);
++        const auto help = i18n::tr("Type or Ctrl+V to paste, Enter to save, Esc to cancel");
++        const float size = launcher ? th::TextFooter * std::min(1.f, (bw - PX(24)) / std::max(PX(1), estW(help, th::TextFooter))) : th::TextFooter;
++        text(help, bx + bw - PX(12), by + PY(74), size, th::TextMuted, 2);
+     }
+     g_alpha = 1.f;
+ }
 diff --git a/src/vodka.h b/src/vodka.h
 new file mode 100644
 index 0000000..b2a0d43

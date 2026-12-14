@@ -32,7 +32,9 @@ def check_chinese(source, work):
     for row in (source / 'data/objects.txt').read_text(encoding='utf-8').splitlines():
         if '|' in row and not row.startswith('#'):
             assert 'name.category.' + row.partition('|')[0] in after
-    for src, expected in [('Spooner', '场景编辑器'), ('Max Health', '生命值上限'), ('Spawn by Hash', '按哈希值生成'),
+    for src, expected in [('ON', '开启'), ('OFF', '关闭'), ('Up/Down: Navigate', '上下：选择'),
+                          ('Left/Right: Adjust', '左右：调整'), ('Left/Right: Page', '左右：翻页'),
+                          ('Spooner', '场景编辑器'), ('Max Health', '生命值上限'), ('Spawn by Hash', '按哈希值生成'),
                           ('Reset Kerosene', '重置 Kerosene'), ('Turn: Pitch (Hold)', '俯仰（按住）'),
                           ('Enter: Select', '回车：选择'), ('A: Select', 'A：选择'), ('%s: Close', '%s：关闭')]:
         assert after[key(src)] == expected
@@ -95,6 +97,121 @@ int main() {
     print('All six palettes, 14 overrides, malformed inputs and locale fallbacks passed.')
 
 
+def check_controls(work, includes):
+    # Exercise the actual UI with only the drawing, translation and persistence calls stubbed.
+    cpp = work / 'controls.cpp'
+    cpp.write_text('''
+#include "src/ui.cpp"
+#include <cassert>
+#include <cstdarg>
+namespace i18n { std::string tr(std::string_view s) { return std::string(s); } }
+namespace remember { void changed() {} void pageBuilt(int) {} }
+namespace util {
+void notify(const char*, ...) {}
+std::string fmt(const char* f, ...) {
+    char buf[100];
+    va_list args;
+    va_start(args, f);
+    vsnprintf(buf, sizeof(buf), f, args);
+    va_end(args);
+    return buf;
+}
+}
+struct Text { std::string label; float x; uint32_t color; int align; };
+struct Rect { float x; uint32_t color; };
+std::vector<Text> labels;
+std::vector<Rect> boxes;
+void drawRect(float x, float, float, float, uint32_t c) { boxes.push_back({x,c}); }
+void drawText(const char* s, float x, float, float, uint32_t c, int a) { labels.push_back({s,x,c,a}); }
+
+int main() {
+    using namespace ui;
+    using P = vodka::Palette;
+    const auto& p = vodka::palette();
+    th::RowH = 0.0375f;
+    th::TextRow = 16.f / 1080.f;
+    th::TextSmall = 15.f / 1080.f;
+    g_menus.emplace_back();
+    g_nav.push_back({0,0,0});
+    auto& it = g_menus.front().items.emplace_back();
+    int number = 0;
+    bool on = false;
+    it.i = &number;
+    it.b = &on;
+    it.opts = {"First", "Second"};
+    it.imax = 10;
+    for (int width : {1920, 1280}) {
+        g_winW = float(width);
+        auto draw = [&](Type type, bool selected) {
+            labels.clear();
+            boxes.clear();
+            it.type = type;
+            float end = launcherValue(it, 0.f, 0.18f, 0.3f, selected);
+            assert(end > 0.f && end < 0.18f);
+            for (auto& t : labels) assert(t.x >= end && t.x <= 0.18f);
+            for (auto& box : boxes) assert(box.x >= end && box.x <= 0.18f);
+        };
+        for (bool sel : {false, true}) {
+            draw(Type::List, sel);
+            assert(boxes.front().color == p[sel ? P::Hover : P::Surface]);
+            assert(labels.size() == 1 && labels[0].label == "First" && labels[0].align == 0);
+            const float column = std::min_element(boxes.begin(), boxes.end(), [](Rect a, Rect b) { return a.x < b.x; })->x;
+            on = sel;
+            draw(Type::Toggle, sel);
+            assert(labels[0].label == (on ? "ON" : "OFF") && labels[0].x > boxes.front().x);
+            assert(std::any_of(boxes.begin(), boxes.end(), [&](Rect b) { return b.x == column; }));
+            draw(Type::Int, sel);
+            assert(labels[0].color == p[P::Accent] && labels[0].align == 2 && labels[0].x < boxes.front().x);
+        }
+        it.value = [] { return std::string(100, 'W'); };
+        draw(Type::Link, false);
+        assert(labels.size() == 2 && labels[0].label == "›" && labels[1].label.size() < 100);
+        draw(Type::Action, true);
+        assert(boxes.front().color == p[P::Hover]);
+        draw(Type::Info, false);
+        assert(labels[0].color == p[P::Muted]);
+    }
+    on = false;
+    it.type = Type::Toggle;
+    g_btn[B_RIGHT].fired = true;
+    navigate();
+    assert(!on);
+    settings.accent = 0;
+    navigate();
+    assert(on);  // legacy skins retain their original repeat behavior
+    settings.accent = kLauncherAccent;
+    on = false;
+    g_btn[B_RIGHT].pressed = true;
+    g_btn[B_SELECT].pressed = true;
+    navigate();
+    assert(on);
+    g_btn[B_SELECT].pressed = false;
+    g_btn[B_BACK].pressed = true;
+    navigate();
+    assert(on);
+    g_btn[B_BACK].pressed = false;
+    it.type = Type::List;
+    g_btn[B_RIGHT].pressed = false;
+    navigate();
+    assert(number == 1);
+    int calls = 0;
+    it.onRight = [&] { ++calls; };
+    g_btn[B_RIGHT].pressed = true;
+    navigate();
+    assert(number == 1 && calls == 1);
+    it.type = Type::Link;
+    g_pick = [&](int, int) { ++calls; };
+    navigate();
+    assert(calls == 2 && !g_pick);
+}
+''', encoding='utf-8')
+    link = ['-Wl,-dead_strip'] if sys.platform == 'darwin' else ['-ffunction-sections', '-fdata-sections', '-Wl,--gc-sections']
+    exe = work / 'controls'
+    subprocess.run(['c++', '-std=c++17', '-w', '-O1', *includes, *link, cpp, '-o', exe], cwd=work, check=True)
+    subprocess.run([exe], cwd=work, check=True)
+    print('F4 controls, narrow layout, hold/confirm/back and key binding checks passed.')
+
+
 def check_patch(source):
     with tempfile.TemporaryDirectory() as folder:
         work = Path(folder)
@@ -109,6 +226,9 @@ def check_patch(source):
             assert (work / 'standalone' / f'{module}.cpp').is_file()
         assert 'int accent = kLauncherAccent;' in read('core.h')
         assert 's.accent = ui::kChristmasAccent' not in code
+        assert 's.accent == ui::kChristmasAccent && ini.get("theme_file").empty() && !ini.geti("vodka_theme", 0)' in code
+        assert 's.accent = ui::kLauncherAccent;' in code and 'ini.seti("vodka_theme", 1);' in code
+        assert 'launcher ? launcherValue(it, lx, right, cy, sel) : drawValue(' in code
         assert 'ui::themeByFile(ini.get("theme_file"))' in code
         assert 'vodka::menuLanguage(ini.get("language")' in code
         assert 'ini.seti("vodka_language_chosen", g_languageChosen)' in code
@@ -122,8 +242,9 @@ def check_patch(source):
         assert 'ini.seti("update_check"' not in code
         check_palette(work)
         if os.name != 'nt' and shutil.which('c++'):
-            subprocess.run(['c++', '-std=c++17', '-w', '-fsyntax-only', '-Isrc',
-                            '-I' + str(source / 'tests/sim/shim'), '-I' + str(source / 'sdk/vicehook/inc'),
+            includes = ['-Isrc', '-I' + str(source / 'tests/sim/shim'), '-I' + str(source / 'sdk/vicehook/inc')]
+            check_controls(work, includes)
+            subprocess.run(['c++', '-std=c++17', '-w', '-fsyntax-only', *includes,
                             *(src / name for name in ('ui.cpp', 'settings.cpp', 'main.cpp', 'player.cpp',
                                                       'reset.cpp', 'lab.cpp', 'spooner.cpp', 'pads.cpp'))], cwd=work, check=True)
             print('Changed translation units passed syntax checks with the upstream simulation headers.')

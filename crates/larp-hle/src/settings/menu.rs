@@ -66,7 +66,8 @@ pub(crate) const SCRIPT_BACK: u32 = PAD_BACK << BACK_PADS;
 // Track Backspace independently so it remains bindable during key capture
 // and cannot extend a different Back press after the menu closes.
 const BACKSPACE: u32 = SCRIPT_BACK << 1;
-const BACK_SOURCES: u32 = BACK | BACKSPACE | SCRIPT_BACK | (((1 << BACK_PADS) - 1) * PAD_BACK);
+const PAD_BACK_SOURCES: u32 = SCRIPT_BACK | (((1 << BACK_PADS) - 1) * PAD_BACK);
+const BACK_SOURCES: u32 = BACK | BACKSPACE | PAD_BACK_SOURCES;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct BackPads {
@@ -267,9 +268,12 @@ fn poll_with_pad_ids(s: &mut State, held: u32, anything: bool, raw_vks: &[u8], i
 
 fn poll(s: &mut State, held: u32, anything: bool, raw_vks: &[u8]) -> bool {
     let held = if raw_vks.contains(&0x08) { held | BACKSPACE } else { held };
+    // Backspace is bindable. Keep Escape independent of a held pad, and
+    // treat a handoff between pads as one continuous B press.
+    let cancel_rebind = (held & BACK != 0 && s.menu.held & BACK == 0)
+        || (held & PAD_BACK_SOURCES != 0 && s.menu.held & PAD_BACK_SOURCES == 0);
     // Switching between Escape and B without releasing both is still one
     // Back action, but a different button must not prolong the closing press.
-    let escape_pressed = held & BACK != 0 && s.menu.held & BACK == 0;
     let mut pressed = held & !s.menu.held & !BACK_SOURCES;
     if held & BACK_SOURCES != 0 && s.menu.held & BACK_SOURCES == 0 {
         pressed |= BACK;
@@ -293,10 +297,10 @@ fn poll(s: &mut State, held: u32, anything: bool, raw_vks: &[u8]) -> bool {
     if s.menu.open
         && let Some(rb) = &mut s.menu.rebind
     {
-        // A fresh Escape cancels even on the exact poll that releases
+        // A fresh Escape or B cancels even on the exact poll that releases
         // Enter/A. Otherwise it becomes an ignored key and a later click
         // or keystroke can silently save a binding.
-        if rb.wait_release && !escape_pressed {
+        if rb.wait_release && !cancel_rebind {
             mnk::set_capturing_rebind(false);
             let _ = mnk::take_rebind_mouse_vk();
             if held & CONFIRM == 0 {
@@ -307,7 +311,11 @@ fn poll(s: &mut State, held: u32, anything: bool, raw_vks: &[u8]) -> bool {
             return true;
         }
         let mouse = mnk::take_rebind_mouse_vk();
-        let key_vk = if escape_pressed { Some(0x1b) } else { mouse.or_else(|| rb.next_key(raw_vks)) };
+        let key_vk = if cancel_rebind {
+            Some(0x1b)
+        } else {
+            mouse.or_else(|| rb.next_key(raw_vks))
+        };
         if let Some(vk) = key_vk {
             mnk::set_capturing_rebind(false);
             let meta = mnk::CONTROLS[rb.control_idx];
@@ -902,7 +910,7 @@ fn navigation_hints(action: &str, editing: bool, slider: bool) -> Row {
         hints.push(("Left/Right", "adjust"));
     }
     hints.push(("A/Enter", if editing { "set" } else { action }));
-    hints.push(("Tab", "page"));
+    hints.push(("LB/RB/Tab", "page"));
     hints.push(("B/Esc/Backspace", if editing { "cancel" } else { "back" }));
     hints.push(("F10", "hide"));
     shortcuts(&hints)
@@ -1046,7 +1054,11 @@ fn show_controls(s: &State) {
     }
 
     let effect_text = if s.menu.rebind.is_some() {
-        tr("Press any keyboard key or Mouse1..Mouse5 to bind. Esc cancels; Delete clears.", "按键盘键或鼠标键 1 至 5 进行绑定。按 Esc 取消，按 Delete 清除。").to_owned()
+        tr(
+            "Press a key or Mouse1..Mouse5 to bind. Press Esc or gamepad B to cancel. Delete clears.",
+            "按键盘键或鼠标键 1 至 5 进行绑定。按 Esc 或手柄 B 取消，按 Delete 清除。",
+        )
+        .to_owned()
     } else if let Some(ControlRow::Bind(i)) = list.get(at).copied() {
         let default = mnk::CONTROLS[i].default_text;
         if overlay::simplified_chinese() {
@@ -1081,7 +1093,11 @@ fn show_controls(s: &State) {
     rows.push(row(Band::Plain, vec![span(1, status, Tone::Later)]));
     rows.push(rule());
     let hints = if s.menu.rebind.is_some() {
-        shortcuts(&[("Key/Mouse1-5", "bind"), ("Esc", "cancel"), ("Delete", "clear")])
+        shortcuts(&[
+            ("Key/Mouse1-5", "bind"),
+            ("B/Esc", "cancel"),
+            ("Delete", "clear"),
+        ])
     } else {
         let action = match list.get(at) {
             Some(ControlRow::Bind(_)) => "rebind",
@@ -1529,6 +1545,35 @@ mod tests {
     }
 
     #[test]
+    fn pad_b_cancels_rebind_once_even_during_confirm_release() {
+        for back in [PAD_BACK, PAD_BACK << (BACK_PADS - 1), SCRIPT_BACK] {
+            for (wait_release, confirm) in [(true, CONFIRM), (true, 0), (false, 0)] {
+                let mut s = open_menu();
+                // Avoid loading the live bindings file during the redraw.
+                s.menu.held = if wait_release { CONFIRM } else { 0 };
+                s.menu.rebind = Some(Rebind {
+                    control_idx: 0,
+                    wait_release,
+                    ignored: Vec::new(),
+                });
+                assert!(poll_back(&mut s, back | confirm));
+                assert!(s.menu.open && s.menu.rebind.is_none());
+                assert_eq!(
+                    s.menu.note.as_deref(),
+                    Some(tr("Rebind cancelled.", "已取消改键。"))
+                );
+                assert!(poll_back(&mut s, back));
+                assert!(poll_back(&mut s, PAD_BACK));
+                assert!(s.menu.open);
+                assert!(poll_back(&mut s, 0));
+                s.menu.page = CONTROLS_PAGE;
+                assert!(poll_back(&mut s, back));
+                assert!(!s.menu.open);
+            }
+        }
+    }
+
+    #[test]
     fn escape_cancels_even_when_confirm_releases_in_the_same_poll() {
         for confirm in [0, CONFIRM] {
             let mut s = open_menu();
@@ -1582,7 +1627,12 @@ mod tests {
         assert!(path.is_file() && path.with_extension("ini.new").is_dir());
         assert_eq!(mnk::bindings_path(), Some(path));
 
-        for (capturing, click) in [(false, false), (true, false), (true, true)] {
+        for (capturing, click, back) in [
+            (false, false, BACK),
+            (true, false, BACK),
+            (true, true, BACK),
+            (true, true, PAD_BACK),
+        ] {
             let mut s = open_menu();
             s.menu.page = CONTROLS_PAGE;
             s.menu.cursor[CONTROLS_PAGE] = control_rows()
@@ -1599,12 +1649,13 @@ mod tests {
                 assert_eq!(mnk::window_message(std::ptr::null_mut(), WM_LBUTTONDOWN, 0, 0), Some(0));
             }
             // K precedes Escape so ordinary first-key selection would try to save.
-            assert!(poll(&mut s, BACK, true, &[b'W', b'K', 0x1b]));
+            let keys: &[u8] = if back == BACK { b"WK\x1b" } else { b"WK" };
+            assert!(poll(&mut s, back, true, keys));
             assert!(s.menu.open && s.menu.rebind.is_none());
             // A save attempt, including a failed one, reports a different note.
             assert_eq!(s.menu.note.as_deref(), Some(tr("Rebind cancelled.", "已取消改键。")));
             assert_eq!(mnk::take_rebind_mouse_vk(), None);
-            assert!(poll(&mut s, BACK, true, &[b'W', b'K', 0x1b]));
+            assert!(poll(&mut s, back, true, keys));
             assert!(s.menu.open);
 
             // Start another edit without releasing W or K. Neither key nor
