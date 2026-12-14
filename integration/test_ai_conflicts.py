@@ -155,7 +155,16 @@ class ConflictTests(unittest.TestCase):
         patch = self.plugin(base, local, base.replace(b'0x0B0814FA', b'0x110000FF'))
         self.assertEqual(ai.rebase_patch(self.root, self.old, self.new, self.no_ai), [ai.PATCH])
         git(self.new, 'apply', str(patch))
-        self.assertEqual((self.new / ai.UI).read_bytes(), local)
+        self.assertEqual((self.new / ai.UI).read_bytes(), local.replace(b'0x0B0814FA', b'0x110000FF'))
+
+    def test_panel_color_next_to_local_prompt_wrap(self):
+        base = b'    rect(bx, by, bw, bh, 0x0B0814FA);\n    text(prompt);\n'
+        local = base.replace(b'0x', b'launcher ? th::Panel : 0x').replace(b'text(prompt)', b'text(fit(prompt))')
+        upstream = base.replace(b'0x0B0814FA', b'0x110000FF')
+        patched = ai._merge(ai.UI, base, local, upstream, self.no_ai)
+        self.assertEqual(patched, local.replace(b'0x0B0814FA', b'0x110000FF'))
+        with self.assertRaisesRegex(ValueError, 'presentation'):
+            ai._merge(ai.UI, base, local, upstream.replace(b'text(prompt)', b'new_code()'), self.no_ai)
 
     def test_rebase_context_only_requires_no_decision(self):
         base = b'// label\n// heading\nint value = 1;\n'

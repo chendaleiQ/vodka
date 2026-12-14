@@ -98,9 +98,34 @@ def _rows(name, text):
     return rows
 
 
+def _panel_delta(base, ours, theirs):
+    # Git groups edits to the adjoining prompt and field into this hunk.
+    # Transfer only the changed fallback RGB(A) literal into the same call.
+    # All the other upstream lines must be identical to the base.
+    old, left, right = [s.splitlines(keepends=True) for s in (base, ours, theirs)]
+    if len(old) != len(right) or len(old) != len(left):
+        return None
+    changed = [i for i, line in enumerate(right) if line != old[i]]
+    if len(changed) != 1:
+        return None
+    i = changed[0]
+    if not all(PANEL.fullmatch(lines[i].strip()) for lines in (old, left, right)):
+        return None
+    if 'launcher ?' in old[i] or 'launcher ?' in right[i]:
+        return None
+    def themed(line):
+        return line.replace('0x', 'launcher ? th::Panel : 0x')
+    if left[i] != themed(old[i]):
+        return None
+    left[i] = themed(right[i])
+    return ''.join(left)
+
+
 def _decide(name, base, ours, theirs, choose):
     if max(map(len, (base, ours, theirs))) > 4096 or sum(s.count('\n') for s in (base, ours, theirs)) > 48:
         raise ValueError(f'{name}: conflict too large')
+    if name == UI and (merged := _panel_delta(base, ours, theirs)) is not None:
+        return merged
     before, left, right = (_rows(name, side) for side in (base, ours, theirs))
     if not before.keys() <= left.keys() & right.keys():
         raise ValueError(f'{name}: conflicting deletions require review')

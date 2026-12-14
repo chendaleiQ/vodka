@@ -90,7 +90,7 @@ def exercise(client, plugin=None):
         if '"ci_demo" =>' not in (root / ai_overlay.ZH).read_text() or '"Frame delay" =>' not in (root / ai_overlay.PERF).read_text():
             raise RuntimeError('Missing F9 or F10 translation')
         git(new, 'apply', '--ignore-space-change', str(root / 'integration/kerosene.patch'))
-        if 'launcher ? th::Panel' not in (new / 'src/ui.cpp').read_text():
+        if 'launcher ? th::Panel : 0x110000FF' not in (new / 'src/ui.cpp').read_text():
             raise RuntimeError('Lost the integrated Kerosene theme')
         subprocess.run([sys.executable, '-I', '-B', root / BAKER, '--check'], check=True)
         print('Verified launcher, F4, F9, F10, glyphs, theme, conflict resolution and patch replay. No publication.')
