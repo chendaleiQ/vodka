@@ -1,0 +1,36 @@
+name: Menu interaction checks
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  overlay:
+    if: github.repository == 'chendaleiQ/vodka' && github.ref == 'refs/heads/main'
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_TEST_DEBUG: 0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Replay keyboard and controller input using the production overlay
+        shell: pwsh
+        run: |
+          $env:VODKA_UI_CAPTURE_DIR = "$env:RUNNER_TEMP/frames"
+          cargo test --locked -p larp-gpu -p larp-hle --lib capture_ui -- --test-threads=1
+          if ($LASTEXITCODE) { throw 'Overlay input tests failed' }
+          foreach ($name in 'f9-simple', 'f9-detail', 'f10-initial', 'f10-preview', 'f10-confirm', 'f10-cancel') {
+            foreach ($height in 1080, 1440) {
+              if (!(Test-Path "$env:VODKA_UI_CAPTURE_DIR/$name-$height.ppm")) { throw "Missing frame $name at $height" }
+            }
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: overlay
+          path: ${{ runner.temp }}/frames/*.ppm
+          retention-days: 7
+          if-no-files-found: error

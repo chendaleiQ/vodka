@@ -222,7 +222,7 @@ pub(super) fn choice(raw: &str) -> &str {
         "click" => "按下左摇杆",
         "hold" => "按住左摇杆",
         "auto (1.5s)" => "自动（1.5 秒）",
-        "press Enter" => "按 Enter",
+        "A / Enter" => "A / 回车",
         _ => raw,
     }
 }
@@ -295,7 +295,6 @@ pub(super) fn shortcut<'a>(key: &'a str, action: &'a str) -> (&'a str, &'a str) 
         "Key/Mouse1-5" => "键盘/鼠标键 1-5",
         "Up/Down" => "上下",
         "Left/Right" => "左右",
-        "Down" => "下",
         "A/Enter" => "A/回车",
         "B/Esc/Backspace" => "B/Esc/退格",
         _ => key,
@@ -311,6 +310,9 @@ pub(super) fn shortcut<'a>(key: &'a str, action: &'a str) -> (&'a str, &'a str) 
         "edit" => "编辑",
         "rebind" => "改键",
         "reset" => "重置",
+        "review" => "检查",
+        "preview" => "预览",
+        "toggle" => "切换",
         "back" => "返回",
         "hide" => "隐藏",
         _ => action,

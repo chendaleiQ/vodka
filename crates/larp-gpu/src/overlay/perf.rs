@@ -594,7 +594,8 @@ mod sampler {
 
     fn chinese_label(label: &str) -> &str {
         match label {
-            "Render" => "渲染",
+            "Render" => "渲染分辨率",
+            "Output" => "输出分辨率",
             "1% low" => "1% 低帧",
             "0.1% low" => "0.1% 低帧",
             "longest" => "最慢帧",
@@ -643,6 +644,13 @@ mod sampler {
             band: Band::Plain,
             spans: vec![span(0, if zh() { chinese_label(label) } else { label }, Tone::Dim), right(value, tone)],
         }
+    }
+
+    fn resolution_rows([rw, rh, ow, oh]: [u32; 4]) -> [Row; 2] {
+        [
+            line("Render", format!("{rw} x {rh}"), Tone::Value),
+            line("Output", format!("{ow} x {oh}"), Tone::Value),
+        ]
     }
 
     /// A frame time as the rate it makes and itself, in the columns every
@@ -755,6 +763,10 @@ mod sampler {
 
     impl Sampler {
         fn panel(&self) -> Panel {
+            self.panel_for(crate::dlss::dispatch_sizes())
+        }
+
+        fn panel_for(&self, sizes: Option<[u32; 4]>) -> Panel {
             // The title's frames: the last second's rate, large, and its
             // frame time; after the rate, in brackets, what the swap chain
             // was given while frame generation runs.
@@ -797,8 +809,8 @@ mod sampler {
                 head.push(span(3, "fps", Tone::Dim));
             }
             let mut rows = vec![Row { band: Band::Head, spans: head }];
-            if let Some([rw, rh, ow, oh]) = crate::dlss::dispatch_sizes() {
-                rows.push(line("Render", format!("{rw}x{rh} > {ow}x{oh}"), Tone::Value));
+            if let Some(sizes) = sizes {
+                rows.extend(resolution_rows(sizes));
             }
             if Size::of(self.toggles) == Size::Simple {
                 if let Some([one, _, _]) = super::frame_lows(self.minute.iter().copied()) {
@@ -923,6 +935,49 @@ mod sampler {
         use crate::framewarp::OverlayStats;
 
         #[test]
+        fn capture_ui_f9_cycle() {
+            use crate::overlay::{copy::corner_ppm, perf};
+            use std::{env, fs, path::PathBuf, process::Command};
+
+            // Isolate the F9 toggle, locale and samples from concurrent tests.
+            const CHILD: &str = "VODKA_TEST_F9_CHILD";
+            if env::var_os(CHILD).is_none() {
+                let result = Command::new(env::current_exe().unwrap())
+                    .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
+                    .env(CHILD, "1")
+                    .env("VODKA_OVERLAY_LANGUAGE", "zh-CN")
+                    .env("LARP_PERF_OVERLAY", "off")
+                    .status().unwrap();
+                assert!(result.success());
+                return;
+            }
+            assert_eq!(Size::of(toggles()), Size::Off);
+            perf::toggle();
+            let mut sample = Sampler::new(toggles(), Instant::now());
+            // Feed a reproducible trace, including occasional long frames.
+            sample.times.extend((0..GRAPH).map(|i| if i % 37 == 0 { 25.0 } else { 10.0 + (i % 4) as f32 }));
+            sample.minute.clone_from(&sample.times);
+            perf::second(83.0, 12.0);
+            for (name, mode) in [("simple", Size::Simple), ("detail", Size::Full)] {
+                assert_eq!(Size::of(toggles()), mode);
+                sample.switch_session(toggles());
+                for (width, height, dpi) in [(1920, 1080, 96), (2560, 1440, 120)] {
+                    let panel = sample.panel_for(Some([width * 2 / 3, height * 2 / 3, width, height]));
+                    assert_eq!(panel.rows[1].spans[0].text, "渲染分辨率");
+                    assert_eq!(panel.rows[2].spans[0].text, "输出分辨率");
+                    assert_eq!(panel.rows.iter().any(|r| matches!(r.band, Band::Bars(_))), mode == Size::Full);
+                    if let Some(dir) = env::var_os("VODKA_UI_CAPTURE_DIR").map(PathBuf::from) {
+                        fs::create_dir_all(&dir).unwrap();
+                        let path = dir.join(format!("f9-{name}-{height}.ppm"));
+                        fs::write(path, corner_ppm(&panel, width, height, dpi)).unwrap();
+                    }
+                }
+                perf::toggle();
+            }
+            assert_eq!(Size::of(toggles()), Size::Off);
+        }
+
+        #[test]
         fn chinese_performance_rows_allow_room_for_both_columns() {
             for (key, value) in [
                 ("VRAM", "已用 10.0  目标 12.0 GB"),
@@ -939,12 +994,12 @@ mod sampler {
         #[test]
         fn vram_rows_distinguish_target_from_dxgi_budget() {
             let rows = vram_rows(10 << 30, Some(8 << 30), 9 << 30);
-            assert_eq!(rows[0], line("VRAM", "used 10.0  target 8.0 GB", Tone::Fixed));
+            assert_eq!(rows[0], line("VRAM", if zh() { "已用 10.0  目标 8.0 GB" } else { "used 10.0  target 8.0 GB" }, Tone::Fixed));
             assert_eq!(rows[1], line("DXGI budget", "9.0 GB", Tone::Value));
             let rows = vram_rows(9 << 30, Some(8 << 30), 9 << 30);
             assert_eq!(rows[0].spans[1].tone, Tone::Value);
             let rows = vram_rows(8 << 30, None, 9 << 30);
-            assert_eq!(rows[0], line("VRAM", "used 8.0 GB", Tone::Value));
+            assert_eq!(rows[0], line("VRAM", if zh() { "已用 8.0 GB" } else { "used 8.0 GB" }, Tone::Value));
         }
 
         #[test]
@@ -952,8 +1007,8 @@ mod sampler {
             for capacity in [96u64, 128, 192] {
                 for row in vram_rows(capacity << 30, Some((capacity - 6) << 30), (capacity - 1) << 30) {
                     let value = &row.spans[1];
-                    assert!(row.spans[0].text.len() < value.column as usize);
-                    assert_eq!(value.column as usize + value.text.len(), COLUMNS as usize);
+                    assert!(text_columns(&row.spans[0].text) < value.column);
+                    assert_eq!(value.column + text_columns(&value.text), COLUMNS);
                 }
             }
         }
@@ -1012,7 +1067,7 @@ mod sampler {
             for stats in cases {
                 for (label, value, _) in framewarp_rows(stats) {
                     assert!(
-                        label.len() + 1 + value.len() <= COLUMNS as usize,
+                        text_columns(label) + 1 + text_columns(&value) <= COLUMNS,
                         "row too wide: '{label}' + '{value}' > {COLUMNS}"
                     );
                 }

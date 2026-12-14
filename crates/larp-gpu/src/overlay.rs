@@ -225,7 +225,7 @@ pub(crate) fn shown() -> bool {
 /// Logical grid shared by F10 control placement and mouse hit testing.
 const CELL_W: u32 = 12;
 /// Rows' heights before scaling, and the panel's margin.
-const ROW_H: u32 = 31;
+const ROW_H: u32 = 36;
 const TITLE_H: u32 = 56;
 const RULE_H: u32 = 9;
 const MARGIN: u32 = 20;
@@ -245,9 +245,8 @@ struct Look {
 }
 
 impl Look {
-    /// The settings menu's, at a whole scale.
-    fn menu(scale: u32) -> Look {
-        Look { scale: scale as f32, margin: MARGIN, row: 22, setting: ROW_H }
+    fn menu(scale: f32) -> Look {
+        Look { scale, margin: MARGIN, row: 22, setting: ROW_H }
     }
 
     /// The corner and top banner panels: closer set, with a crisp launcher card border.
@@ -533,16 +532,15 @@ fn size(panel: &Panel, look: &Look) -> (u32, u32) {
     (width, height)
 }
 
-/// Keep the original whole scaling, with closer rows for short windows
-/// that could fit the previous menu (including a 640px high back buffer).
+/// Match the launcher at 1080p and retain readable text on short windows.
+/// Tighten only the setting rows if the complete menu would run off-screen.
 fn menu_look(panel: &Panel, width: u32, height: u32) -> Option<Look> {
-    let (w, h) = size(panel, &Look::menu(1));
-    let scale = (height / 1080).max(1).min(width / w).min(height / h);
-    if scale > 0 {
-        return Some(Look::menu(scale));
-    }
-    let compact = Look { row: 21, setting: 26, ..Look::menu(1) };
-    (w <= width && size(panel, &compact).1 <= height).then_some(compact)
+    let scale = (width as f32 / 1920.0).min(height as f32 / 1080.0).clamp(0.875, 2.0);
+    let look = Look::menu(scale);
+    [look, Look { setting: 32, ..look }].into_iter().find(|candidate| {
+        let (w, h) = size(panel, candidate);
+        candidate.px(w) <= width && candidate.px(h) <= height
+    })
 }
 
 /// The pointer's fractional column on the settings slider row. During a
@@ -559,15 +557,27 @@ pub fn menu_slider_column(output: (u32, u32), cursor: [f32; 2], dragging: bool) 
 
 fn slider_column(panel: &Panel, (width, height): (u32, u32), [x, y]: [f32; 2], dragging: bool) -> Option<f32> {
     let look = menu_look(panel, width, height)?;
-    let s = look.scale as u32;
     let (w, h) = size(panel, &look);
-    let local = |v: f32, output, extent| (v * output as f32 - ((output - extent * s) / 2) as f32) / s as f32;
+    // Use the exact integer origin used by record_prepared, and the rounded
+    // edges used by raster. Client coordinates may differ from output pixels.
+    let local = |v: f32, output, extent| v * output as f32 - ((output - look.px(extent)) / 2) as f32;
     let y = local(y, height, h);
     let mut at = top(panel, &look);
     for row in &panel.rows {
         let bottom = at + row_height(&row.band, &look);
-        if matches!(row.band, Band::Slider { .. }) && (dragging || (at as f32..bottom as f32).contains(&y)) {
-            return Some((local(x, width, w) - look.margin as f32) / CELL_W as f32);
+        if let Band::Slider { start, end, .. } = row.band
+            && (dragging || (look.px(at) as f32..look.px(bottom) as f32).contains(&y))
+        {
+            let x = local(x, width, w);
+            let edge = |col: u16| look.px(look.margin + u32::from(col) * CELL_W) as f32;
+            let (left, right) = (edge(start), edge(end));
+            if (left..=right).contains(&x) {
+                return Some(f32::from(start) + (x - left) / (right - left) * f32::from(end - start));
+            }
+            // The reset button also starts and ends on rounded grid edges.
+            let col = (x / look.scale - look.margin as f32) / CELL_W as f32;
+            let nearest = col.round().clamp(0.0, f32::from(panel.columns)) as u16;
+            return Some(f32::from(nearest) + (x - edge(nearest)) / (CELL_W as f32 * look.scale));
         }
         at = bottom;
     }
@@ -671,6 +681,26 @@ fn changed_panel(place: Place, drawn: u64) -> Option<(u64, Panel)> {
     let panel = SLOTS[place as usize].panel.lock().unwrap_or_else(|e| e.into_inner());
     let (number, panel) = panel.as_ref()?;
     (*number != drawn).then(|| (*number, panel.clone()))
+}
+
+#[cfg(any(test, debug_assertions))]
+fn ppm(picture: Picture) -> Vec<u8> {
+    let mut bytes = format!("P6\n{} {}\n255\n", picture.width, picture.height).into_bytes();
+    bytes.extend_from_slice(picture.pixels.as_flattened());
+    bytes
+}
+
+/// Let the HLE interaction test capture the exact menu submitted to the GPU.
+/// Cargo does not propagate cfg(test) to dependencies of the test binary.
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub fn menu_ppm(width: u32, height: u32) -> Option<Vec<u8>> {
+    if !SLOTS[Place::Middle as usize].shown.load(Ordering::Acquire) {
+        return None;
+    }
+    let (_, panel) = changed_panel(Place::Middle, 0)?;
+    let look = menu_look(&panel, width, height)?;
+    Some(ppm(raster(&panel, look)))
 }
 
 pub(crate) use copy::record;
@@ -914,6 +944,12 @@ mod copy {
     }
 
     #[cfg(test)]
+    pub(super) fn corner_ppm(panel: &Panel, width: u32, height: u32, dpi: u32) -> Vec<u8> {
+        let output = Output::new(Place::Corner, width, height, DXGI_FORMAT_R8G8B8A8_UNORM);
+        super::ppm(raster(panel, fit_corner(panel, output, dpi, height).unwrap()))
+    }
+
+    #[cfg(test)]
     mod panel_scale_tests {
         use super::super::{Band, Row, Span, Tone, ask_panel_scale, panel_scale};
         use super::*;
@@ -1024,18 +1060,23 @@ mod theme_tests {
                 },
             ],
         };
-        for (width, height) in [(1280, 720), (1920, 1080), (3840, 2160), (3440, 1440)] {
+        for (width, height) in [(1024, 640), (1280, 720), (1920, 1080), (3840, 2160), (3440, 1440), (1973, 1143)] {
             let output = (width, height);
             let look = menu_look(&panel, width, height).unwrap();
-            let s = look.scale as u32;
             let image = raster(&panel, look);
-            let x = (MARGIN + 57 * CELL_W) * s;
-            let y = (1 + TITLE_H + RULE_H + ROW_H / 2) * s;
+            let x = look.px(MARGIN + 57 * CELL_W);
+            let y = look.px(1 + TITLE_H + RULE_H + look.setting / 2);
             assert_eq!(image.pixels[(y * image.width + x) as usize], palette().fg);
             let u = ((width - image.width) / 2 + x) as f32 / width as f32;
             let v = ((height - image.height) / 2 + y) as f32 / height as f32;
             let column = slider_column(&panel, output, [u, v], false).unwrap();
             assert!((column - 57.0).abs() < 0.001);
+            for col in [34, 60, 66] {
+                let x = look.px(MARGIN + col * CELL_W);
+                let u = ((width - image.width) / 2 + x) as f32 / width as f32;
+                let hit = slider_column(&panel, output, [u, v], false).unwrap();
+                assert!((hit - col as f32).abs() < 0.001);
+            }
             assert_eq!(slider_column(&panel, output, [u, 0.0], false), None);
             assert_eq!(slider_column(&panel, output, [u, 0.0], true), Some(column));
         }
@@ -1060,12 +1101,17 @@ mod theme_tests {
         rows.extend(vec![row(Band::Plain); 5]);
         rows.extend([row(Band::Rule), row(Band::Hints)]);
         let panel = Panel { columns: 76, rows };
-        assert_eq!(menu_look(&panel, 1280, 720), Some(Look::menu(1)));
+        for (width, height, scale) in [
+            (1280, 720, 0.875), (1920, 1080, 1.0), (1920, 1440, 1.0),
+            (3440, 1440, 4.0 / 3.0), (5120, 2880, 2.0),
+        ] {
+            assert_eq!(menu_look(&panel, width, height), Some(Look::menu(scale)));
+        }
         let compact = menu_look(&panel, 1024, 640).unwrap();
         assert!(raster(&panel, compact).height <= 640);
         assert_eq!(menu_look(&panel, 1024, 600), None);
-        let image = raster(&panel, Look::menu(1));
-        let y = 1 + TITLE_H + Look::menu(1).row + RULE_H + ROW_H / 2;
+        let image = raster(&panel, Look::menu(1.0));
+        let y = 1 + TITLE_H + Look::menu(1.0).row + RULE_H + ROW_H / 2;
         let x = MARGIN + 34 * CELL_W;
         let pixel = |offset| image.pixels[(y * image.width + x + offset) as usize];
         assert_eq!(pixel(12u32), palette().accent);

@@ -7,7 +7,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTT
 use windows_sys::Win32::UI::WindowsAndMessaging as wm;
 
 use super::{
-    BACK, Band, CONFIRM, DOWN, LABEL_AT, LEFT, RIGHT, Row, State, Tone, UP, VALUE_AT, WHEN_AT,
+    BACK, Band, CONFIRM, LABEL_AT, LEFT, RIGHT, Row, State, Tone, VALUE_AT, WHEN_AT,
 };
 use super::{change, mnk, overlay, pick, span};
 use crate::settings::{Opt, RUN_OUTPUT, ours};
@@ -94,11 +94,9 @@ pub(super) fn adjust(s: &mut State, o: usize, index: usize, act: u32) {
             slider.dragging = false;
         }
         change(s, o, pick(index));
-    } else if act & DOWN != 0 {
-        preview(s, o, 0);
     } else if act & LEFT != 0 {
         preview(s, o, index.saturating_sub(1));
-    } else if act & (RIGHT | UP) != 0 {
+    } else if act & RIGHT != 0 {
         preview(s, o, (index + 1).min(s.opts[o].def.choices.len()));
     }
 }
@@ -191,7 +189,7 @@ fn drag(s: &mut State, column: f32, down: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::settings::menu::{Menu, act_on, close, show};
+    use crate::settings::menu::{DOWN, Menu, act_on, close, show};
     use crate::settings::{file, first_person_fov, parse};
     use larp_game::settings::{SETTINGS, Target};
 
@@ -259,8 +257,12 @@ mod tests {
         act_on(&mut s, BACK);
         assert_eq!(first_person_fov(), Some(91.0));
         act_on(&mut s, CONFIRM);
+        act_on(&mut s, RIGHT);
         act_on(&mut s, DOWN);
-        assert_eq!(first_person_fov(), None);
+        assert_eq!(first_person_fov(), Some(91.0));
+        assert!(s.menu.edit.is_none());
+        act_on(&mut s, LEFT);
+        assert_eq!(first_person_fov(), Some(90.0));
         close(&mut s);
         assert_eq!(first_person_fov(), Some(91.0));
         assert!(!mouse(&mut s));
@@ -289,7 +291,9 @@ mod tests {
         act_on(&mut s, CONFIRM);
         act_on(&mut s, RIGHT);
         assert_eq!(first_person_fov(), Some(120.0));
-        act_on(&mut s, DOWN);
+        for _ in def.choices {
+            act_on(&mut s, LEFT);
+        }
         act_on(&mut s, CONFIRM);
         assert_eq!(first_person_fov(), None);
         assert_eq!(

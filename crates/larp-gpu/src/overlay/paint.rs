@@ -45,13 +45,16 @@ pub(super) fn raster(panel: &Panel, look: Look) -> Picture {
     let (left, right) = (px(look.margin), px(w - look.margin));
     let edge = |col: u16| px(look.margin + u32::from(col) * CELL_W);
     let body = Font(Body, px(16));
-    let small = Font(Body, px(15));
+    let small = Font(Body, px(14));
+    let title = Font(Bold, px(24));
+    let menu = panel.rows.first().is_some_and(|r| r.band == Band::Title);
     let label = Font(Bold, px(16));
     let mut y = top(panel, &look);
     pic.rect([one, one, width - one, height - one], 0, p.page());
     for row in &panel.rows {
         let rh = row_height(&row.band, &look);
-        let (t, b, mid) = (px(y), px(y + rh), px(y + rh / 2));
+        let (t, b) = (px(y), px(y + rh));
+        let mid = (t + b) / 2;
         let spans = &row.spans;
         match &row.band {
             Band::Title => {
@@ -63,7 +66,7 @@ pub(super) fn raster(panel: &Panel, look: Look) -> Picture {
                     p.border_strong,
                 );
                 if let Some(name) = spans.first() {
-                    Font(Bold, px(27)).draw(
+                    title.draw(
                         &mut pic,
                         &name.text,
                         [edge(13), edge(40), mid],
@@ -93,16 +96,21 @@ pub(super) fn raster(panel: &Panel, look: Look) -> Picture {
             Band::Hints => {
                 let mid = (t + height) / 2;
                 pic.rect([0, t, width, height], 0, p.bg);
+                let total = spans.chunks_exact(2).map(|pair| {
+                    small.width(&pair[0].text) + small.width(&pair[1].text) + px(23)
+                }).sum::<u32>();
+                let gaps = (spans.len() as u32 / 2).saturating_sub(1).max(1);
+                let gap = ((right - left).saturating_sub(total) / gaps).min(px(32));
                 let mut x = left;
                 for pair in spans.chunks_exact(2) {
                     let key = &pair[0].text;
                     let action = &pair[1].text;
                     let end = x + small.width(key) + px(16);
-                    pic.rect([x, mid - px(12), end, mid + px(12)], px(6), p.surface_hover);
+                    pic.rect([x, mid - px(12), end, mid + px(12)], px(8), p.surface_hover);
                     small.draw(&mut pic, key, [x, end, mid], Center, p.fg);
                     let next = end + px(7);
                     small.draw(&mut pic, action, [next, right, mid], Left, p.fg_muted);
-                    x = next + small.width(action) + px(20);
+                    x = next + small.width(action) + gap;
                 }
             }
             Band::Setting { selected, .. } | Band::Slider { selected, .. } => {
@@ -163,7 +171,7 @@ pub(super) fn raster(panel: &Panel, look: Look) -> Picture {
                             if editing { p.accent } else { p.fg },
                         );
                     } else {
-                        pic.rect([l, t + px(3), r, b - px(3)], px(6), bg);
+                        pic.rect([l, t + px(3), r, b - px(3)], px(8), bg);
                         body.draw(
                             &mut pic,
                             &value.text,
@@ -206,7 +214,7 @@ pub(super) fn raster(panel: &Panel, look: Look) -> Picture {
                             edge(reset.column),
                             edge(reset.column + super::text_columns(&reset.text)),
                         );
-                        pic.rect([a, t + px(3), z, b - px(3)], px(6), p.surface_hover);
+                        pic.rect([a, t + px(3), z, b - px(3)], px(8), p.surface_hover);
                         small.draw(
                             &mut pic,
                             reset.text.trim_matches(['[', ']']),
@@ -242,18 +250,12 @@ pub(super) fn raster(panel: &Panel, look: Look) -> Picture {
                 for (i, span) in spans.iter().enumerate() {
                     let rate = i == 0;
                     let time = i > 0 && i + 1 == spans.len() && span.tone == Tone::Value;
-                    let font = if rate {
-                        Font(Bold, px(36))
-                    } else if time {
-                        Font(Bold, px(20))
-                    } else {
-                        body
-                    };
+                    let font = if rate { title } else if time { label } else { body };
                     let ink = if time { p.fg } else { tone(span.tone) };
                     font.draw(
                         &mut pic,
                         &span.text,
-                        [x, right - px(8), if rate { mid } else { mid + px(5) }],
+                        [x, right - px(8), mid],
                         if time { Right } else { Left },
                         ink,
                     );
@@ -265,15 +267,15 @@ pub(super) fn raster(panel: &Panel, look: Look) -> Picture {
                     let x = right
                         .saturating_sub(label.width(&count.text) + px(22))
                         .max(left);
-                    Font(Bold, px(20)).draw(&mut pic, &name.text, [left, x, mid], Left, p.fg);
-                    pic.rect([x, t + px(6), right, b - px(6)], px(6), p.selected_band());
+                    title.draw(&mut pic, &name.text, [left, x, mid], Left, p.fg);
+                    pic.rect([x, t + px(6), right, b - px(6)], px(8), p.selected_band());
                     label.draw(&mut pic, &count.text, [x, right, mid], Center, p.accent);
                 }
             }
             Band::Plain => {
                 for (i, span) in spans.iter().enumerate() {
                     let last = i > 0 && i + 1 == spans.len();
-                    let font = if last { label } else { body };
+                    let font = if last { label } else if menu { small } else { body };
                     let mut x = if last { left } else { edge(span.column) };
                     let end = spans.get(i + 1).map_or(right, |next| {
                         right.saturating_sub(label.width(&next.text) + px(8))

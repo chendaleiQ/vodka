@@ -5,6 +5,8 @@
 //! while open and through release of the closing press. Other held inputs
 //! can delay handoff only briefly. Drawn by `larp_gpu::overlay`.
 
+#[cfg(test)]
+mod interactions;
 mod fov;
 mod zh;
 
@@ -185,6 +187,8 @@ pub(super) struct Menu {
     slider: Option<fov::Slider>,
     /// While listening for a key or Mouse1..Mouse5 click to rebind.
     rebind: Option<Rebind>,
+    /// Restoring all bindings requires a second, distinct confirmation.
+    confirm_reset: bool,
     /// What was held at the last poll.
     held: u32,
     back_ids: [u64; BACK_PADS],
@@ -381,7 +385,8 @@ fn poll(s: &mut State, held: u32, anything: bool, raw_vks: &[u8]) -> bool {
         return false;
     }
     let now = Instant::now();
-    let mut act = pressed;
+    // A simultaneous Back always cancels, even if another device confirms.
+    let mut act = if pressed & BACK != 0 { BACK } else { pressed };
     match s.menu.repeat {
         // A held direction must not swallow a confirmation or immediately
         // reopen a preview after the user cancels it.
@@ -391,7 +396,13 @@ fn poll(s: &mut State, held: u32, anything: bool, raw_vks: &[u8]) -> bool {
         }
         _ if pressed & DIRECTIONS != 0 => {
             let d = pressed & DIRECTIONS;
-            s.menu.repeat = Some((d & d.wrapping_neg(), now + REPEAT_AFTER));
+            let direction = d & d.wrapping_neg();
+            let slider = s.menu.slider.as_ref().is_some_and(|v| v.row == s.menu.cursor[s.menu.page]);
+            // Scrolling a list and scrubbing the FOV slider can repeat. A
+            // discrete choice or switch steps only once per physical press.
+            s.menu.repeat = (direction & (UP | DOWN) != 0 || slider)
+                .then_some((direction, now + REPEAT_AFTER));
+            act = direction;
         }
         Some((d, _)) if held & d == 0 => s.menu.repeat = None,
         Some((d, at)) if now >= at => {
@@ -420,6 +431,7 @@ fn close_with(s: &mut State, sources: u32) {
     s.menu.slider = None;
     mnk::set_capturing_rebind(false);
     s.menu.open = false;
+    s.menu.confirm_reset = false;
     s.menu.edit = None;
     s.menu.rebind = None;
     s.menu.repeat = None;
@@ -556,6 +568,10 @@ fn act_on_controls(s: &mut State, act: u32) {
     let Some(&row) = list.get(at) else { return };
     s.menu.note = None;
 
+    let confirmed = std::mem::take(&mut s.menu.confirm_reset);
+    if confirmed && act & (BACK | LEFT | RIGHT) != 0 {
+        return;
+    }
     if s.menu.edit.is_none() && act & (LEFT | RIGHT) != 0 && control_choice_count(row) > 0 {
         if !mnk::enabled() {
             s.menu.note = Some(inactive_note());
@@ -596,6 +612,7 @@ fn act_on_controls(s: &mut State, act: u32) {
                 s.menu.rebind = Some(Rebind { control_idx: i, wait_release: true, ignored: Vec::new() });
                 return;
             }
+            ControlRow::ResetDefaults if !confirmed => s.menu.confirm_reset = true,
             ControlRow::ResetDefaults => {
                 s.menu.note = Some(match mnk::reset_defaults() {
                     Ok(p) if overlay::simplified_chinese() => format!(
@@ -610,6 +627,7 @@ fn act_on_controls(s: &mut State, act: u32) {
                     Err(e) => format!("Could not reset bindings.ini ({e})."),
                 });
             }
+            _ if control_choice_count(row) == 2 => apply_control_choice(s, row, 1 - control_current_idx(row)),
             _ => s.menu.edit = Some(control_current_idx(row)),
         }
     } else if act & BACK != 0 {
@@ -629,16 +647,10 @@ fn act_on_controls(s: &mut State, act: u32) {
 
 fn act_on(s: &mut State, act: u32) {
     let page = s.menu.page;
-    // Leave an unconfirmed preview when navigating. The slider retains its
-    // own up/down shortcuts (including Down to reset) while editing.
-    if s.menu.edit.is_some() && act & (UP | DOWN | PREV_PAGE | NEXT_PAGE) != 0 {
-        let slider_edit = page != CONTROLS_PAGE
-            && s.menu.slider.as_ref().is_some_and(|slider| slider.row == s.menu.cursor[page]);
-        if !slider_edit {
-            s.menu.edit = None;
-        } else if act & (PREV_PAGE | NEXT_PAGE) != 0 {
-            fov::cancel(s);
-        }
+    // Leaving a row also restores the live camera after an FOV preview.
+    if act & (UP | DOWN | PREV_PAGE | NEXT_PAGE) != 0 {
+        fov::cancel(s);
+        s.menu.edit = None;
     }
     if page == CONTROLS_PAGE {
         act_on_controls(s, act);
@@ -656,6 +668,10 @@ fn act_on(s: &mut State, act: u32) {
             } else {
                 format!("Fixed by {var} in the environment: not changed here.")
             });
+            return;
+        }
+        if act & CONFIRM != 0 && let Some(on) = switch_value(opt, opt.wanted) {
+            change(s, o, Some(usize::from(!on)));
             return;
         }
         // A saved Native may have come from a different profile. Open on
@@ -871,19 +887,24 @@ fn timing(when: &'static str) -> &'static str {
     }
 }
 
-/// Preserve the full value (including "title" and "default") and only
-/// show a switch for genuine two-choice settings, never e.g. Off/On/Boost.
-fn setting_row(selected: bool, editing: bool, binary: bool, spans: Vec<Span>) -> Row {
-    let toggle = spans.get(1).and_then(|value| {
-        if !binary || value.tone == Tone::Fixed {
-            return None;
-        }
-        match value.text.as_str() {
-            "on" | "default (on)" | "title (on)" | "开启" | "默认（开启）" | "游戏原值（开启）" => Some(true),
-            "off" | "default (off)" | "title (off)" | "关闭" | "默认（关闭）" | "游戏原值（关闭）" => Some(false),
-            _ => None,
-        }
-    });
+/// A known default can be toggled directly. Left/right still cycles through
+/// the original default, off and on. Never infer this from translated text.
+fn switch_value(opt: &Opt, value: Pick) -> Option<bool> {
+    let [off, on] = opt.def.choices else { return None };
+    if off.text != "off" || on.text != "on" || opt.env.is_some() {
+        return None;
+    }
+    if let Some(i) = value {
+        return Some(i == 1);
+    }
+    match opt.def.target.layer_default() {
+        Some("on") => Some(true),
+        Some("off") => Some(false),
+        _ => opt.title.and_then(|v| opt.def.choices.iter().position(|c| (c.value - v).abs() < 1e-4)).map(|i| i == 1),
+    }
+}
+
+fn setting_row(selected: bool, editing: bool, toggle: Option<bool>, spans: Vec<Span>) -> Row {
     row(Band::Setting { selected, editing, toggle }, spans)
 }
 
@@ -899,17 +920,14 @@ fn shortcuts(hints: &[(&str, &str)]) -> Row {
     row(Band::Hints, spans)
 }
 
-fn navigation_hints(action: &str, editing: bool, slider: bool) -> Row {
-    let mut hints = Vec::with_capacity(6);
-    if editing && slider {
-        hints.push(("Down", "reset"));
-    } else {
-        hints.push(("Up/Down", "move"));
+fn navigation_hints(action: &str, editing: bool) -> Row {
+    let mut hints = vec![("Up/Down", "move")];
+    if matches!(action, "edit" | "toggle") {
+        hints.push(("Left/Right", "preview"));
     }
-    if action == "edit" {
-        hints.push(("Left/Right", "adjust"));
+    if !action.is_empty() {
+        hints.push(("A/Enter", if editing { "save" } else { action }));
     }
-    hints.push(("A/Enter", if editing { "set" } else { action }));
     hints.push(("LB/RB/Tab", "page"));
     hints.push(("B/Esc/Backspace", if editing { "cancel" } else { "back" }));
     hints.push(("F10", "hide"));
@@ -989,7 +1007,7 @@ fn control_row_view(r: ControlRow) -> (&'static str, String, &'static str, &'sta
         }
         ControlRow::ResetDefaults => (
             "Reset controls to defaults",
-            "press Enter".to_owned(),
+            "A / Enter".to_owned(),
             "now",
             "Restore all default Mouse & Keyboard settings and bindings in bindings.ini.",
         ),
@@ -1018,7 +1036,7 @@ fn show_controls(s: &State) {
 
     for slot in 0..VISIBLE {
         let Some(&item) = list.get(top + slot) else {
-            rows.push(setting_row(false, false, false, Vec::new()));
+            rows.push(setting_row(false, false, None, Vec::new()));
             continue;
         };
         let selected = top + slot == at;
@@ -1033,6 +1051,9 @@ fn show_controls(s: &State) {
         if selected && s.menu.rebind.is_some() {
             spans.push(span(VALUE_AT, tr("Press key...", "请按键盘键或鼠标键..."), Tone::Later));
             spans.push(span(WHEN_AT, tr("listening", "等待输入"), Tone::Later));
+        } else if selected && s.menu.confirm_reset {
+            spans.push(span(VALUE_AT, tr("Reset all controls?", "确认恢复全部操作设置？"), Tone::Later));
+            spans.push(span(WHEN_AT, tr("confirm", "等待确认"), Tone::Later));
         } else if let Some(e) = s.menu.edit.filter(|_| selected) {
             let value = control_choice_text(item, e);
             spans.push(span(VALUE_AT, tr(&value, zh::choice(&value)), Tone::Value));
@@ -1041,8 +1062,10 @@ fn show_controls(s: &State) {
             spans.push(span(VALUE_AT, value, Tone::Value));
             spans.push(span(WHEN_AT, timing(when), when_tone));
         }
-        let editing = selected && (s.menu.edit.is_some() || s.menu.rebind.is_some());
-        rows.push(setting_row(selected, editing, control_choice_count(item) == 2, spans));
+        let editing = selected && (s.menu.edit.is_some() || s.menu.rebind.is_some() || s.menu.confirm_reset);
+        let toggle = (control_choice_count(item) == 2)
+            .then(|| s.menu.edit.filter(|_| selected).unwrap_or_else(|| control_current_idx(item)) == 1);
+        rows.push(setting_row(selected, editing, toggle, spans));
     }
 
     rows.push(rule());
@@ -1053,7 +1076,10 @@ fn show_controls(s: &State) {
         rows.push(row(Band::Plain, vec![span(1, line, Tone::Text)]));
     }
 
-    let effect_text = if s.menu.rebind.is_some() {
+    let effect_text = if s.menu.confirm_reset {
+        tr("This replaces every key binding and mouse setting. Confirm again to reset.",
+           "所有按键绑定和鼠标设置都将被覆盖。再次确认后恢复默认。").to_owned()
+    } else if s.menu.rebind.is_some() {
         tr(
             "Press a key or Mouse1..Mouse5 to bind. Press Esc or gamepad B to cancel. Delete clears.",
             "按键盘键或鼠标键 1 至 5 进行绑定。按 Esc 或手柄 B 取消，按 Delete 清除。",
@@ -1072,7 +1098,7 @@ fn show_controls(s: &State) {
     } else {
         "Applies immediately and saves to bindings.ini. Hotkeys: F5 on-foot, F6 cursor, F8 auto-center, [/] sens.".to_owned()
     };
-    let effect_tone = if s.menu.rebind.is_some() || current_when == "next start" { Tone::Later } else { Tone::Now };
+    let effect_tone = if s.menu.confirm_reset || s.menu.rebind.is_some() || current_when == "next start" { Tone::Later } else { Tone::Now };
     let mut effect = wrap(&effect_text, (COLUMNS - 2) as usize);
     effect.resize(EFFECT_ROWS, String::new());
     for line in effect.into_iter().take(EFFECT_ROWS) {
@@ -1097,14 +1123,18 @@ fn show_controls(s: &State) {
             ("Key/Mouse1-5", "bind"),
             ("B/Esc", "cancel"),
             ("Delete", "clear"),
+            ("F10", "hide"),
         ])
     } else {
-        let action = match list.get(at) {
-            Some(ControlRow::Bind(_)) => "rebind",
-            Some(ControlRow::ResetDefaults) => "reset",
+        let action = match list[at] {
+            _ if !mnk::enabled() => "",
+            ControlRow::Bind(_) => "rebind",
+            ControlRow::ResetDefaults if s.menu.confirm_reset => "reset",
+            ControlRow::ResetDefaults => "review",
+            item if control_choice_count(item) == 2 => "toggle",
             _ => "edit",
         };
-        navigation_hints(action, s.menu.edit.is_some(), false)
+        navigation_hints(action, s.menu.edit.is_some() || s.menu.confirm_reset)
     };
     rows.push(hints);
     overlay::show(Panel { columns: COLUMNS, rows });
@@ -1137,7 +1167,7 @@ fn show(s: &mut State) {
     rows.push(rule());
     for slot in 0..VISIBLE {
         let Some(&o) = list.get(top + slot) else {
-            rows.push(setting_row(false, false, false, Vec::new()));
+            rows.push(setting_row(false, false, None, Vec::new()));
             continue;
         };
         let opt = &s.opts[o];
@@ -1178,7 +1208,8 @@ fn show(s: &mut State) {
             }
         }
         let editing = selected && s.menu.edit.is_some();
-        rows.push(setting_row(selected, editing, opt.def.choices.len() == 2, spans));
+        let value = s.menu.edit.filter(|_| selected).map_or(opt.wanted, pick);
+        rows.push(setting_row(selected, editing, switch_value(opt, value), spans));
     }
     rows.push(rule());
     let selected = list.get(at).map(|&o| &s.opts[o]);
@@ -1242,8 +1273,12 @@ fn show(s: &mut State) {
         );
     }
     rows.push(rule());
-    let slider = selected.is_some_and(|o| o.def.target == Target::FirstPersonFov);
-    rows.push(navigation_hints("edit", s.menu.edit.is_some(), slider));
+    let action = match selected {
+        Some(o) if o.env.is_none() && switch_value(o, o.wanted).is_some() => "toggle",
+        Some(o) if o.env.is_none() => "edit",
+        _ => "",
+    };
+    rows.push(navigation_hints(action, s.menu.edit.is_some()));
     overlay::show(Panel {
         columns: COLUMNS,
         rows,
@@ -1254,7 +1289,7 @@ fn show(s: &mut State) {
 mod tests {
     use super::*;
 
-    fn open_menu() -> State {
+    pub(super) fn open_menu() -> State {
         State {
             path: Default::default(),
             file: file::File::parse(""),
@@ -1354,27 +1389,25 @@ mod tests {
 
     #[test]
     fn switches_keep_default_labels_and_exclude_locked_or_multi_choice_values() {
-        for (binary, text, tone, toggle) in [
-            (true, "默认（关闭）", Tone::Value, Some(false)),
-            (true, "游戏原值（开启）", Tone::Value, Some(true)),
-            (true, "开启", Tone::Value, Some(true)),
-            (false, "开启", Tone::Value, None),
-            (true, "关闭", Tone::Fixed, None),
-            (true, "default (off)", Tone::Value, Some(false)),
-            (true, "title (on)", Tone::Value, Some(true)),
-            (true, "on", Tone::Value, Some(true)),
-            (true, "off", Tone::Fixed, None),
-            (true, "auto", Tone::Value, None),
-            (false, "on", Tone::Value, None),
-        ] {
-            let row = setting_row(true, false, binary, vec![
-                span(LABEL_AT, "Value", Tone::Heading),
-                span(VALUE_AT, text, tone),
-                span(WHEN_AT, "now", Tone::Now),
-            ]);
-            assert_eq!(row.band, Band::Setting { selected: true, editing: false, toggle });
-            assert_eq!(row.spans[1].text, text);
+        let mut opt = Opt {
+            def: larp_game::settings::SETTINGS.iter().find(|d| d.key == "hdr").unwrap(),
+            wanted: None, running: None, queued: None, title: None, env: None,
+        };
+        assert_eq!(switch_value(&opt, None), Some(false));
+        assert_eq!(display_value(&opt, None), tr("default (off)", "默认（关闭）"));
+        assert_eq!(switch_value(&opt, Some(1)), Some(true));
+        opt.env = Some(("off".into(), 0.0));
+        assert_eq!(switch_value(&opt, Some(1)), None);
+        opt.env = None;
+        for (key, expected) in [("reflex", None), ("display_mode", None), ("depth_of_field", Some(true))] {
+            opt.def = larp_game::settings::SETTINGS.iter().find(|d| d.key == key).unwrap();
+            assert_eq!(switch_value(&opt, None), expected);
         }
+        opt.def = larp_game::settings::SETTINGS.iter().find(|d| d.key == "motion_blur").unwrap();
+        assert_eq!(switch_value(&opt, None), None);
+        opt.title = Some(1.0);
+        assert_eq!(switch_value(&opt, None), Some(true));
+        assert_eq!(display_value(&opt, None), tr("title (on)", "游戏原值（开启）"));
     }
 
     #[test]
