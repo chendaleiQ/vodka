@@ -266,3 +266,33 @@ test('Simplified Chinese version picker localizes both confirmation steps and pr
   s.requests.at(-1).resolve({})
   await tick()
 })
+
+test('dialog arrows move focus between enabled actions without approving or taking over the picker', async () => {
+  const s = fixture()
+  const dialog = await open(s)
+  const opener = { focus() { s.focus = this } }
+  s.el = id => id === 'previous-versions' ? opener : null
+  s.document.documentElement = { dir: 'ltr' }
+  const arrow = key => {
+    let prevented = false
+    dialog.onkeydown({ target: s.focus, key, preventDefault() { prevented = true } })
+    return prevented
+  }
+  assert.equal(arrow('ArrowRight'), false)
+  dialog.cancel.focus()
+  arrow('ArrowRight')
+  assert.equal(s.focus, dialog.cancel)
+  dialog.picker.choose('0.5.5')
+  arrow('ArrowRight')
+  assert.equal(s.focus, dialog.next)
+  dialog.next.click(0)
+  assert.equal(s.focus, dialog.cancel)
+  s.document.documentElement.dir = 'rtl'
+  arrow('ArrowLeft')
+  assert.equal(s.focus, dialog.next)
+  arrow('ArrowRight')
+  assert.equal(s.focus, dialog.cancel)
+  dialog.cancel.click()
+  assert.equal(s.focus, opener)
+  assert.equal(s.requests.length, 1)
+})

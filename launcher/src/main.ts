@@ -639,7 +639,7 @@ function updateSyncPill(): void {
     pill.innerHTML = `<span class="dot ok"></span><span>${tx('Auto-saved')}</span>`
   }
   pill.classList.toggle('is-flash', savingCount === 0 && !!saveFlashText)
-  pill.title = t('Changes save automatically')
+  pill.title = savingCount === 0 && saveFlashText ? saveFlashText : t('Changes save automatically')
 }
 
 function reportSaveFailure(error: unknown): void {
@@ -1468,7 +1468,7 @@ function renderPlay(): string {
         <div class="section-head">
           <h2 class="section-title">${tx('Quick settings')}</h2>
           <button type="button" class="link-btn" data-jump-settings="graphics">
-            <span>${tx('All settings')}</span>${icons.arrowRight}
+            <span>${tx('All settings')}</span>
           </button>
         </div>
         <div id="quick-graphics-body">${renderQuickGraphicsInner()}</div>
@@ -2423,7 +2423,7 @@ function drawSettingsTabContent(): void {
             <p class="setting-desc"><bdi dir="ltr">v${esc(boot.appVersion)}</bdi></p>
           </div>
           <div class="setting-control-cell">
-            <button type="button" class="btn sm" data-action="previous-versions">
+            <button type="button" class="btn sm" id="previous-versions" data-action="previous-versions" aria-haspopup="dialog">
               ${icons.revert}<span>${tx('Previous versions')}</span>
             </button>
           </div>
@@ -2903,6 +2903,7 @@ function setPaletteOpen(next: boolean): void {
   const backdrop = el('drawer-backdrop')
   const trigger = el('palette-trigger')
   if (drawer) {
+    drawer.inert = !next
     drawer.classList.toggle('open', next)
     drawer.setAttribute('aria-hidden', String(!next))
   }
@@ -4294,9 +4295,20 @@ async function showPreviousVersions(): Promise<void> {
   const [cancel, next] = dialog.querySelectorAll('button')
   dialog.onkeydown = event => {
     if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault()
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return
+    if (event.target !== cancel && event.target !== next) return
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+    event.preventDefault()
+    const towardEnd = (event.key === 'ArrowRight') !== (document.documentElement.dir === 'rtl')
+    if (!towardEnd) cancel.focus()
+    else if (!next.disabled) next.focus()
   }
   cancel.onclick = () => dialog.close()
-  dialog.onclose = () => dialog.remove()
+  dialog.onclose = () => {
+    dialog.remove()
+    // The native dialog restores focus unless the launching row was redrawn.
+    if (!updateInstalling && document.activeElement === document.body) el('previous-versions')?.focus()
+  }
   app.append(dialog)
   dialog.showModal()
   try {
@@ -4365,6 +4377,50 @@ async function installUpdate(version?: string): Promise<void> {
 /* ============================================================================
  * Event Delegation & Keyboard Navigation
  * ============================================================================ */
+
+// Let selects, sliders and text fields keep their native editing keys. In a
+// row, vertical arrows move focus only. Horizontal arrows still choose a value.
+function movePanelFocus(current: HTMLElement, key: string): boolean {
+  if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter', 'Escape'].includes(key)) return false
+  const rtl = document.documentElement.dir === 'rtl'
+  const primary = 'input:enabled, select:enabled, button:enabled:not(.revert-btn, [tabindex="-1"]), summary'
+  const visibleControl = (row: Element) =>
+    [...row.querySelectorAll<HTMLElement>(primary)].find(control => control.getClientRects().length > 0)
+  const category = el('category-' + settingsTab)
+  const navigation = el('tab-' + tab)
+  if (current === navigation) {
+    if (key === 'Enter' || key === (rtl ? 'ArrowLeft' : 'ArrowRight')) {
+      (category ?? visibleControl(el('pane')!))?.focus()
+      return true
+    }
+    return key === (rtl ? 'ArrowRight' : 'ArrowLeft')
+  }
+  if (!current.closest('#pane') || current.matches('select, input:not([role="switch"], #setting-search)')) return false
+  if (key === 'Escape') {
+    const destination = category && current !== category ? category : navigation
+    destination?.focus()
+    return true
+  }
+  if (key !== 'ArrowUp' && key !== 'ArrowDown' && !(current === category && key === 'Enter')) return false
+  if (current === category) {
+    if (key === 'ArrowUp') navigation?.focus()
+    else visibleControl(el('settings-content')!)?.focus()
+    return true
+  }
+  const row = current.closest('.setting-row, .mod-row')
+  if (!row) return false
+  const rows = [...document.querySelectorAll('#pane .setting-row, #pane .mod-row')]
+  const step = key === 'ArrowDown' ? 1 : -1
+  for (let i = rows.indexOf(row) + step; rows[i]; i += step) {
+    const next = visibleControl(rows[i])
+    if (!next) continue
+    next.focus()
+    rows[i].scrollIntoView({ block: 'nearest' })
+    return true
+  }
+  if (step < 0) (category ?? el('mods-refresh'))?.focus()
+  return true
+}
 
 function wireEvents(): void {
   app.addEventListener('click', async event => {
@@ -4638,11 +4694,13 @@ function wireEvents(): void {
     'keydown',
     event => {
       capturedButton = null
-      if (updateInstalling || (event.target instanceof Element && event.target.closest('dialog.version-picker'))) return
+      if (event.isComposing || updateInstalling || (event.target instanceof Element && event.target.closest('dialog.version-picker'))) return
       if (capturingBind) {
         if (event.key !== 'Escape' && event.target instanceof Element && event.target.closest('#notice button')) return
         event.preventDefault()
         event.stopPropagation()
+        // Holding Enter to open capture must not immediately bind Enter.
+        if (event.repeat) return
         if (event.key === 'Escape') {
           capturingBind = null
           drawSettingsTabContent()
@@ -4671,6 +4729,27 @@ function wireEvents(): void {
 
       if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
       const current = event.target
+      if (!(current instanceof HTMLElement)) return
+      if (event.repeat && (event.key === 'Enter' || event.key === ' ') &&
+          current.matches('button, [role="switch"], summary')) {
+        event.preventDefault()
+        return
+      }
+      if (event.key === 'Enter' && current.matches('input[role="switch"]:enabled')) {
+        // Space already toggles a native checkbox, including its change event.
+        event.preventDefault()
+        current.click()
+        return
+      }
+      if (event.key === 'Escape' && current.id === 'setting-search' && search) {
+        event.preventDefault()
+        void runAction('clear-search')
+        return
+      }
+      if (movePanelFocus(current, event.key)) {
+        event.preventDefault()
+        return
+      }
       if (!(current instanceof HTMLButtonElement)) return
       const group = current.closest('[role="tablist"], [role="radiogroup"]')
       if (!group) return
@@ -4918,7 +4997,7 @@ function mountShell(): void {
     </div>
 
     <div class="drawer-backdrop" id="drawer-backdrop"></div>
-    <aside class="palette-drawer" id="palette-drawer" role="dialog" aria-modal="true" aria-label="${tx('Palette Studio')}" aria-hidden="true">
+    <aside class="palette-drawer" id="palette-drawer" inert role="dialog" aria-modal="true" aria-label="${tx('Palette Studio')}" aria-hidden="true">
       <div class="drawer-head">
         <span class="drawer-head-title">${icons.palette}<span>${tx('Palette Studio')}</span></span>
         <button type="button" class="btn sm icon-only ghost" data-action="close-palette" aria-label="${tx('Close Palette Studio')}">${icons.close}</button>

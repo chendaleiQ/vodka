@@ -7,6 +7,12 @@ import ai_styles as styles
 
 
 class StyleTests(unittest.TestCase):
+    def test_follow_the_same_scale_as_the_menus(self):
+        for value in ('14px', '16px', '24px'):
+            self.assertEqual(styles._options('font-size', value), [])
+        self.assertEqual(styles._options('font-size', '15px'), ['14px', '16px'])
+        self.assertEqual(styles._options('font-size', '27px'), ['16px', '24px'])
+
     def test_only_new_literal_controls(self):
         before = '.old-label { color: white; }\n'
         now = before.replace('white', 'black') + '''

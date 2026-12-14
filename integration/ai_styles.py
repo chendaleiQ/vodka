@@ -29,8 +29,8 @@ def _options(prop, value):
     if prop == 'font-family' and re.fullmatch(r"""[a-zA-Z "'\-,]+""", value) and not re.search('mono|icon|symbol', value, re.I):
         return ['var(--font-sans)', 'var(--font-display)']
     if prop == 'font-size' and re.fullmatch(r'(?:1[1-9]|2[0-9]|30)px', value):
-        if value not in ('14px', '15px', '16px', '27px'):
-            return ['14px', '15px', '16px'] if int(value[:-2]) < 20 else ['16px', '27px']
+        if value not in ('14px', '16px', '24px'):
+            return ['14px', '16px'] if int(value[:-2]) < 20 else ['16px', '24px']
     return []
 
 

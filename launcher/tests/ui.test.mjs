@@ -122,3 +122,82 @@ test('first-person FOV includes default and every angle in both slider direction
   assert.equal(fovSlider(choices, 'invalid', 'Default').index, 0)
   assert.equal(fovSetting(choices, 52), 'default')
 })
+
+// Exercise the delegated listener without starting Tauri or writing game settings.
+test('keyboard navigation moves focus without committing values or hijacking edits and key capture', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { runInNewContext } = await import('node:vm')
+  const { default: ts } = await import('typescript')
+  const source = ts.createSourceFile('main.ts', readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8'), ts.ScriptTarget.Latest)
+  const functions = source.statements.filter(fn => ts.isFunctionDeclaration(fn) &&
+    ['wireEvents', 'movePanelFocus'].includes(fn.name.text))
+  const events = {}, clicks = [], captures = []
+  let focused
+  class Control {
+    constructor(id, kind = 'switch') { this.id = id; this.kind = kind }
+    focus() { focused = this }
+    click() { clicks.push(this.id) }
+    matches(selector) {
+      if (selector.startsWith('select,')) return this.kind === 'select'
+      return selector.includes('[role="switch"]') && this.kind === 'switch'
+    }
+    getClientRects() { return this.kind === 'hidden' ? [] : [{}] }
+    closest(selector) {
+      if (selector === '#pane') return pane
+      if (selector.includes('.setting-row')) return rows.find(row => row.control === this)
+      return null
+    }
+  }
+  const rail = new Control('tab-Settings', 'tab'), category = new Control('category-graphics', 'tab')
+  const first = new Control('hdr'), second = new Control('vsync'), select = new Control('resolution', 'select')
+  const rows = [first, new Control('folded', 'hidden'), second, select].map(control => ({
+    control, querySelectorAll: () => [control], scrollIntoView() {},
+  }))
+  const pane = { querySelectorAll: () => [first] }
+  const state = {
+    Element: Control, HTMLElement: Control, HTMLButtonElement: class {},
+    window: { addEventListener() {}, setInterval() {} }, app: { addEventListener() {} },
+    document: { documentElement: { dir: 'ltr' }, querySelectorAll: () => rows,
+      addEventListener(key, callback) { events[key] = callback } },
+    el: id => ({ 'tab-Settings': rail, 'category-graphics': category, 'settings-content': pane })[id],
+    tab: 'Settings', settingsTab: 'graphics', paletteOpen: false, updateInstalling: false,
+    capturingBind: null, capturedButton: null, drawSettingsTabContent() {},
+    domKeyToToken: event => event.key, commitCapturedKey: key => captures.push(key),
+  }
+  runInNewContext(ts.transpileModule(functions.map(fn => fn.getText(source)).join('\n'), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
+  }).outputText, state)
+  state.wireEvents()
+  const press = (key, props = {}) => {
+    let prevented = false
+    events.keydown({ key, target: focused, preventDefault() { prevented = true }, stopPropagation() {}, ...props })
+    return prevented
+  }
+  rail.focus()
+  for (const [key, expected] of [['ArrowRight', category], ['ArrowDown', first], ['ArrowDown', second]]) {
+    assert.ok(press(key))
+    assert.equal(focused, expected)
+  }
+  assert.deepEqual(clicks, [])
+  assert.equal(press('Enter'), true)
+  assert.equal(press('Enter', { repeat: true }), true)
+  assert.equal(press('Enter', { isComposing: true }), false)
+  assert.equal(press(' '), false) // native Space
+  assert.deepEqual(clicks, ['vsync'])
+  press('ArrowDown')
+  assert.equal(focused, select)
+  assert.equal(press('ArrowUp'), false)
+  assert.equal(press('Enter'), false)
+  second.focus()
+  state.capturingBind = { action: 'A', index: 0 }
+  press('Enter', { repeat: true })
+  press('ArrowUp')
+  assert.deepEqual(captures, ['ArrowUp'])
+  press('Escape')
+  assert.equal(state.capturingBind, null)
+  assert.equal(focused, second)
+  press('Escape')
+  assert.equal(focused, category)
+  press('Escape')
+  assert.equal(focused, rail)
+})

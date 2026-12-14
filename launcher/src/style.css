@@ -985,7 +985,7 @@ html[dir="rtl"] .console-empty {
 }
 
 .card-subtitle {
-  font-size: 12px;
+  font-size: var(--ui-detail);
   color: var(--fg-subtle);
 }
 
@@ -1456,7 +1456,7 @@ html[dir="rtl"] .console-empty {
 
 .path-state-inline {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--ui-detail);
   color: var(--fg-subtle);
 }
 
@@ -1479,7 +1479,7 @@ html[dir="rtl"] .console-empty {
   flex: 1;
   min-width: 0;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--ui-detail);
 }
 
 /* ============================================================================
@@ -1846,18 +1846,13 @@ html[dir="rtl"] .console-empty {
   border-bottom: 1px solid var(--border);
 }
 
-.adv-disclosure > summary .chevron {
+:is(.adv-disclosure, .tokens-disclosure, .mod-warning) > summary .chevron {
   color: var(--fg-subtle);
   transition: transform var(--dur) var(--ease);
 }
 
-.adv-disclosure:not([open]) > summary .chevron {
-  transform: rotate(-90deg);
-}
-
-html[dir="rtl"] :is(.adv-disclosure, .tokens-disclosure) > summary .chevron,
-html[dir="rtl"] .link-btn[data-jump-settings="graphics"] > svg {
-  scale: -1 1;
+:is(.adv-disclosure, .tokens-disclosure, .mod-warning)[open] > summary .chevron {
+  transform: scaleY(-1);
 }
 
 .empty-state {
@@ -2287,14 +2282,14 @@ html[dir="rtl"] .link-btn[data-jump-settings="graphics"] > svg {
 }
 
 .preset-name {
-  font-size: 13px;
+  font-size: var(--ui-label);
   font-weight: 600;
   color: var(--fg);
   line-height: 1.2;
 }
 
 .preset-tagline {
-  font-size: 11.5px;
+  font-size: var(--ui-detail);
   color: var(--fg-subtle);
   line-height: 1.25;
 }
@@ -2327,7 +2322,7 @@ html[dir="rtl"] .link-btn[data-jump-settings="graphics"] > svg {
 }
 
 .swatch-field-label {
-  font-size: 11.5px;
+  font-size: var(--ui-detail);
   font-weight: 550;
   color: var(--fg-muted);
 }
@@ -2368,7 +2363,7 @@ html[dir="rtl"] .link-btn[data-jump-settings="graphics"] > svg {
   background: var(--bg-elevated);
   color: var(--fg);
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: var(--ui-detail);
   text-transform: lowercase;
 }
 
@@ -2389,8 +2384,8 @@ html[dir="rtl"] .link-btn[data-jump-settings="graphics"] > svg {
   align-items: center;
   justify-content: space-between;
   padding: 9px 11px;
-  font-size: 12px;
-  font-weight: 550;
+  font-size: var(--ui-label);
+  font-weight: 600;
   color: var(--fg-muted);
 }
 
@@ -2401,14 +2396,6 @@ html[dir="rtl"] .link-btn[data-jump-settings="graphics"] > svg {
 .tokens-disclosure[open] > summary {
   border-bottom: 1px solid var(--border);
   color: var(--fg);
-}
-
-.tokens-disclosure > summary .chevron {
-  transition: transform var(--dur) var(--ease);
-}
-
-.tokens-disclosure:not([open]) > summary .chevron {
-  transform: rotate(-90deg);
 }
 
 .token-list {
@@ -2426,7 +2413,7 @@ html[dir="rtl"] .link-btn[data-jump-settings="graphics"] > svg {
 }
 
 .token-row-label {
-  font-size: 11.5px;
+  font-size: var(--ui-detail);
   color: var(--fg-muted);
   white-space: nowrap;
   overflow: hidden;
@@ -2708,7 +2695,7 @@ html[dir="rtl"] .link-btn[data-jump-settings="graphics"] > svg {
 
 .kb-toolbar-path {
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: var(--ui-detail);
   color: var(--fg-muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2716,7 +2703,7 @@ html[dir="rtl"] .link-btn[data-jump-settings="graphics"] > svg {
 }
 
 .kb-toolbar-hint {
-  font-size: 11.5px;
+  font-size: var(--ui-detail);
   color: var(--fg-subtle);
 }
 
