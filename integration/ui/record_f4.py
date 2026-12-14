@@ -21,21 +21,24 @@ def block(src, start, end):
 
 def check_output(output, height):
     states = {'home': {'进入'}, 'width': {'0.250'}, 'preview': {'0.255', '确认', '取消'},
-              'cancel': {'0.250'}, 'confirm': {'0.255'}, 'toggle': {'关闭'}}
+              'cancel': {'0.250'}, 'confirm': {'0.255'}, 'toggle': {'关闭'}, 'reset': {'确认', '取消'},
+              'reset-cancel': {'0.255'}, 'reset-done': {'0.250'}}
     for state, required in states.items():
         path = output / f'f4-{state}-{height}.txt'
-        labels = set()
+        labels = []
         for line in path.read_text(encoding='utf-8').splitlines()[1:]:
             parts = line.split(' ', 6)
             x, y = map(float, parts[1:3])
             if parts[0] == 'T':
-                labels.add(parts[6])
+                labels.append(parts[6])
             elif parts[0] == 'R':
                 x += float(parts[3])
                 y += float(parts[4])
             if not (0 <= x <= 1.00001 and 0 <= y <= 1.00001):
                 raise ValueError(f'{path.name}: offscreen command {line}')
-        if required - labels or any(c in text for text in labels for c in '›»<>'):
+        if (required.difference(labels) or (state == 'home' and labels.count('进入') != 2)
+                or any(c in text for text in labels for c in '›»<>')
+                or any(text.startswith(('。', '，', '！', '？')) for text in labels)):
             raise ValueError(f'{path.name}: unexpected menu content {labels}')
 
 

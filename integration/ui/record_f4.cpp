@@ -138,6 +138,20 @@ int main(int argc, char** argv) {
     key(VK_RETURN);
     assert(s.showLogo != before && writes == 2);
     capture(dir, "toggle");
+    // From the banner switch to Reset UI. Cancel once, then confirm.
+    for (int i = 0; i < 5; ++i) key(VK_DOWN);
+    assert(ui::get(appearanceM).items[ui::g_nav.back().sel].requireConfirm);
+    capture(dir, "reset-select");
+    key(VK_RETURN);
+    assert(s.showLogo != before && writes == 2);
+    capture(dir, "reset");
+    key(VK_ESCAPE);
+    assert(s.showLogo != before && writes == 2 && ui::g_nav.back().menu == appearanceM);
+    capture(dir, "reset-cancel");
+    key(VK_RETURN);
+    key(VK_RETURN);
+    assert(s.showLogo == before && s.width == width && writes == 3);
+    capture(dir, "reset-done");
     key(VK_BACK);
     assert(ui::g_nav.back().menu == settingsM);
     capture(dir, "back");

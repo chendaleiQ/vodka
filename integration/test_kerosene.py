@@ -286,6 +286,26 @@ int main() {
     assert(count == 3 && calls == before + 1 && has("3"));
     get(sub).rebuild = {};
     get(sub).items.clear();
+    int resets = 0;
+    get(sub).guardedAction("Reset UI", "", [&] { ++resets; })
+            .info("Other", "", [] { return "Detail"; });
+    key(VK_RETURN, 0.8f);
+    assert(!resets && has("Confirm") && has("Cancel"));
+    key(VK_ESCAPE);
+    assert(!resets && !has("Cancel") && currentMenu() == sub);
+    button(0x1000); button(0x2000);
+    assert(!resets && !has("Cancel") && currentMenu() == sub);
+    key(VK_RETURN); key(VK_DOWN); key(VK_UP);
+    assert(!resets && !has("Cancel"));
+    key(VK_RETURN); key(VK_RETURN, 0.7f);
+    assert(resets == 1 && !has("Cancel"));
+    assert(runRow(sub, 0));
+    frame();
+    assert(resets == 1 && has("Cancel"));
+    button(0x1000);
+    assert(resets == 2 && has("B"));
+    key(VK_DOWN); // Switch the hints from controller to keyboard.
+    get(sub).items.clear();
     assert(i18n::setLanguage("zh-CN"));
     get(sub).link("Settings", root, "Settings > Example")
             .toggle("Switch", &on, "")
