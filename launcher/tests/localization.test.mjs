@@ -668,8 +668,9 @@ test('aircraft bindings match F10 defaults and have translated controls', async 
   }
 })
 
-test('catalogs cover launcher controls, messages and runtime descriptions', async () => {
+test('catalogs cover launcher controls, messages and runtime descriptions', async ctx => {
   const required = requiredMessages()
+  ctx.diagnostic(required.length + ' required catalog keys in ' + languages.length + ' translation catalogs')
   const tokens = text => (text.match(/\{\d+\}|<\/?[a-z]+>/gi) ?? []).sort()
   for (const code of languages) {
     const catalog = (await import('../src/locales/' + code + '.ts')).default
@@ -763,7 +764,10 @@ test('Updater: a failed download is not shown as a download in progress', async 
     await setLanguage(code, null)
     for (const context of contexts) {
       const message = context + ': ' + cause
-      assert.equal(backendText(message), message, code)
+      const failure = code === 'zh-CN'
+        ? '无法下载 ' + context.slice('Downloading '.length) + '：发送网络请求失败（https://example.invalid/file）'
+        : message
+      assert.equal(backendText(message), failure, code)
       assert.equal(backendText(context), t('Downloading {0}', context.slice('Downloading '.length)), code)
     }
   }
@@ -819,6 +823,71 @@ test('updater lines without a version are translated whole, never as a file name
     for (const message of fixed) {
       assert.ok(catalog[message]?.trim(), code + ' has no translation for: ' + message)
       assert.equal(backendText(message), catalog[message], code)
+    }
+  }
+  await setLanguage('en', null)
+})
+
+test('Simplified Chinese covers fixed native validation, update, installation and rollback errors', async ctx => {
+  await setLanguage('zh-CN', null)
+  const sources = ['config', 'settings', 'bindings', 'updater', 'updater/history', 'updater/install', 'mods', 'runtimes', 'save_import', 'process']
+  const fixed = new Set()
+  for (const file of sources) {
+    const src = read('../src-tauri/src/' + file + '.rs').split(/#\[cfg\(test\)\]\s*mod tests/)[0]
+    // Fixed anyhow messages. Check formatted errors separately with realistic arguments.
+    for (const [, key] of src.matchAll(/(?:\.context\(|anyhow!\(|bail!\(|ensure!\([^;]+?,\s*)"([^"\n]+)"/g)) {
+      if (key.includes(' ') && !key.includes('{')) fixed.add(key)
+    }
+  }
+  assert.ok(fixed.size > 110)
+  for (const key of fixed) assert.match(backendText(key), /\p{Script=Han}/u, key)
+  ctx.diagnostic(fixed.size + ' unique fixed IPC messages from ' + sources.length + ' Rust files')
+  await setLanguage('en', null)
+})
+
+test('Simplified Chinese keeps error context, paths, hashes and recovery instructions intact', async () => {
+  await setLanguage('auto', 'zh-Hans-CN')
+  const path = 'D:\\Games (SSD)\\我的游戏\\launcher-config.json'
+  const backup = 'C:\\VODKA\\vodka-launcher.exe.old'
+  for (const [source, fragments] of [
+    ['GitHub returned HTTP 403 Forbidden', ['获取版本信息失败', 'GitHub', '403 Forbidden']],
+    ['Requested v1.0.1, but GitHub returned v1.0.2', ['请求', 'v1.0.1', 'v1.0.2']],
+    ['SHA-256 mismatch for vodka-win64.zip: expected 01abcd, got 002233', ['校验失败', 'vodka-win64.zip', '01abcd', '002233']],
+    ['A launcher backup already exists at ' + backup + '. Close all VODKA windows, wait for the old launcher to exit, then reopen VODKA and retry.', [backup, '关闭所有', '重试']],
+    ['Reading ' + path + ': expected value at line 11 column 3\n' + path, ['无法读取', path, '第 11 行第 3 列', '缺少有效值', '\n' + path]],
+    ['Replacing ' + path + ': Access is denied. (os error 5)', ['无法替换', path, '访问被拒绝', '系统错误 5']],
+    ['bindings.ini line 12: invalid key: Unsupported key binding: KeyFoo', ['第 12 行', '不支持', 'KeyFoo']],
+    ['Invalid value for Texture detail', [t('Texture detail'), '无效']],
+    ['Incomplete bundled shader pack (12 missing). Restore shader-replace from the matching VODKA release.', ['缺少 12', 'shader-replace']],
+    ['Prepare Shaders ended with exit code -2 (0xfffffffe)', ['着色器', '退出码', '-2', '0xfffffffe']],
+    ['Play stopped unexpectedly (0xC0000409). This code alone does not identify the cause. Check launcher.log for the last error (Console → Open Logs Folder).', ['0xC0000409', '无法确定原因', 'launcher.log']],
+    ['Play stopped on an error the game or a graphics component did not handle (0xE06D7363): the game said "fixture". Windows ran out of memory: set your pagefile to System Managed and close other heavy apps.', ['0xE06D7363', 'fixture', '内存不足']],
+  ]) {
+    const rendered = backendText(source)
+    for (const part of fragments) assert.ok(rendered.includes(part), rendered + ' lacks ' + part)
+  }
+  const unknown = 'unexpected error: diagnostic 0x1234 in ' + path
+  assert.equal(backendText(unknown), unknown)
+  const error = 'Launcher and runner builds do not match'
+  for (const code of ['en', ...languages]) {
+    await setLanguage(code, null)
+    assert.equal(backendText(error), code === 'zh-CN' ? '启动器与 VODKA 核心的构建版本不一致。' : error, code)
+  }
+  await setLanguage('en', null)
+})
+
+test('Simplified Chinese translates crash messages without dropping fault codes or paths', async ctx => {
+  const process = read('../src-tauri/src/process.rs').split('fn diagnose_run(')[1].split('fn diagnose_cpp_exception(')[0]
+  const diagnostics = [...process.matchAll(/"([^"\n]+)"\.into\(\)/g)].map(m => JSON.parse('"' + m[1] + '"'))
+    .filter(key => /0x[0-9A-F]{8}|exit 78/.test(key))
+  assert.ok(diagnostics.length >= 14)
+  ctx.diagnostic(diagnostics.length + " static crash reports")
+  await setLanguage('zh-CN', null)
+  for (const text of diagnostics) {
+    const translated = backendText(text)
+    assert.match(translated, /\p{Script=Han}/u, text)
+    for (const match of text.match(/0x[\da-fA-F]+|[\w\\]+\.(?:exe|log|ttpf|rpf)|78/g) ?? []) {
+      assert.ok(translated.includes(match), translated + ' lacks ' + match)
     }
   }
   await setLanguage('en', null)

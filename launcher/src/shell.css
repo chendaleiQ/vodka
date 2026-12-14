@@ -31,8 +31,8 @@
 }
 
 :root {
-  --font-sans: Archivo, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-  --font-display: Archivo, "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --font-sans: "Segoe UI", Archivo, system-ui, sans-serif;
+  --font-display: "Segoe UI", Archivo, system-ui, sans-serif;
   --r: 8px;
   --r-in: 6px;
   --radius-xs: var(--r-in);
@@ -56,14 +56,14 @@
 
 :root[lang="zh-CN"],
 :root[lang="zh-TW"] {
-  --font-sans: Archivo, "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft JhengHei UI", system-ui, sans-serif;
-  --font-display: Archivo, "Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei UI", "Microsoft JhengHei UI", system-ui, sans-serif;
+  --font-sans: "Segoe UI", Archivo, "Microsoft YaHei UI", "Microsoft JhengHei UI", system-ui, sans-serif;
+  --font-display: "Segoe UI", Archivo, "Microsoft YaHei UI", "Microsoft JhengHei UI", system-ui, sans-serif;
   --font-mono: "Cascadia Mono", "JetBrains Mono", Consolas, "Microsoft YaHei UI", monospace;
 }
 
 :root[lang="ko"] {
-  --font-sans: Archivo, "Segoe UI Variable Text", "Segoe UI", "Malgun Gothic", system-ui, sans-serif;
-  --font-display: Archivo, "Segoe UI Variable Display", "Segoe UI", "Malgun Gothic", system-ui, sans-serif;
+  --font-sans: "Segoe UI", Archivo, "Malgun Gothic", system-ui, sans-serif;
+  --font-display: "Segoe UI", Archivo, "Malgun Gothic", system-ui, sans-serif;
 }
 
 html[dir="rtl"] {
@@ -73,7 +73,8 @@ html[dir="rtl"] {
   --font-mono: "Cascadia Mono", Consolas, "Segoe UI", "Noto Sans Arabic", Tahoma, monospace;
 }
 
-html[dir="rtl"] .wordmark {
+/* Preserve the original branding independently of the UI font. */
+html .wordmark {
   --font-display: Archivo, "Segoe UI", sans-serif;
   font-family: var(--font-display);
 }
@@ -430,7 +431,7 @@ html[dir="rtl"] .nav-item {
 
 .page-title {
   font-family: var(--font-display);
-  font-size: 30px;
+  font-size: 27px;
   font-weight: 800;
   letter-spacing: -0.015em;
   line-height: 1.08;
@@ -1264,12 +1265,12 @@ html[dir="rtl"] .select-native[data-option="resolution"]:has(option:checked:not(
 }
 
 .setting-label {
-  font-size: 14px;
-  font-weight: 650;
+  font-size: 16px;
+  font-weight: 600;
 }
 
 .setting-desc {
-  font-size: 12.5px;
+  font-size: 14px;
   color: var(--fg-subtle);
 }
 
@@ -1707,6 +1708,16 @@ html[dir="rtl"] .select-native[data-option="resolution"]:has(option:checked:not(
 
   .rail {
     padding-bottom: 8px;
+  }
+
+  .rail-link {
+    min-height: 42px;
+    padding-block: 5px;
+  }
+
+  .rail-links {
+    gap: 6px;
+    margin-bottom: 6px;
   }
 
   .nav-item,

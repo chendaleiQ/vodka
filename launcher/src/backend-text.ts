@@ -1,4 +1,4 @@
-import { getLanguage, t } from './i18n'
+import { getLanguage, nativeText, t } from './i18n'
 
 // The native launcher sends these formatted status strings over IPC. Localize
 // known messages for display only; the diagnostic log still receives the original.
@@ -51,6 +51,8 @@ export function backendText(source: string): string {
     return t('Scanning game shader archives (~1–2 min on first pass)…')
   }
   if (getLanguage() === 'en') return source
+  const localized = nativeText?.(source, t)
+  if (localized) return localized
   // The expected directory can contain parentheses and is only shown here.
   const missingShaders = /^Missing 'shader-replace' folder next to vodka\.exe \((.+)\)\. Extract the full vodka-win64\.zip archive \(including the shader-replace folder\) into one folder, not just the \.exe files\.$/.exec(source)
   if (missingShaders) {

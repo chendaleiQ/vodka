@@ -1,4 +1,4 @@
-; VODKA per-user Windows installer (NSIS 3.x / MUI2)
+﻿; VODKA per-user Windows installer (NSIS 3.x / MUI2)
 ; Built by scripts\build-release.ps1 with:
 ;   /DVERSION=x.y.z /DPAYLOAD=<staged-vodka-win64-dir> /DICON=<icon.ico> /DOUTFILE=<VODKA-Setup.exe>
 ;
@@ -44,10 +44,10 @@ ShowUnInstDetails show
 !define MUI_ABORTWARNING
 !define MUI_ICON "${ICON}"
 !define MUI_UNICON "${ICON}"
-!define MUI_WELCOMEPAGE_TITLE "Install ${APP_NAME} ${VERSION}"
-!define MUI_WELCOMEPAGE_TEXT "This wizard installs ${APP_NAME} and its launcher into your user folder (no administrator rights needed).$\r$\n$\r$\nAfter installation, launch ${APP_NAME} from your Desktop or Start Menu shortcut to set up your files and start playing."
+!define MUI_WELCOMEPAGE_TITLE "$(WelcomeTitle)"
+!define MUI_WELCOMEPAGE_TEXT "$(WelcomeText)"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\vodka-launcher.exe"
-!define MUI_FINISHPAGE_RUN_TEXT "Launch ${APP_NAME}"
+!define MUI_FINISHPAGE_RUN_TEXT "$(RunText)"
 !define MUI_FINISHPAGE_NOAUTOCLOSE
 
 !insertmacro MUI_PAGE_WELCOME
@@ -60,6 +60,20 @@ ShowUnInstDetails show
 !insertmacro MUI_UNPAGE_FINISH
 
 !insertmacro MUI_LANGUAGE "English"
+!insertmacro MUI_LANGUAGE "SimpChinese"
+
+LangString WelcomeTitle ${LANG_ENGLISH} "Install ${APP_NAME} ${VERSION}"
+LangString WelcomeTitle ${LANG_SIMPCHINESE} "安装 ${APP_NAME} ${VERSION}"
+LangString WelcomeText ${LANG_ENGLISH} "This wizard installs ${APP_NAME} and its launcher into your user folder (no administrator rights needed).$\r$\n$\r$\nAfter installation, launch ${APP_NAME} from your Desktop or Start Menu shortcut to set up your files and start playing."
+LangString WelcomeText ${LANG_SIMPCHINESE} "此向导将把 ${APP_NAME} 和启动器安装到你的用户文件夹，无需管理员权限。$\r$\n$\r$\n安装完成后，从桌面或开始菜单打开 ${APP_NAME}，设置游戏文件路径即可开始。"
+LangString RunText ${LANG_ENGLISH} "Launch ${APP_NAME}"
+LangString RunText ${LANG_SIMPCHINESE} "启动 ${APP_NAME}"
+!ifdef INTEGRATED
+LangString ModConflict ${LANG_ENGLISH} "Multiple copies of a bundled mod are present. Resolve the conflict in Mods first."
+LangString ModConflict ${LANG_SIMPCHINESE} "发现多个相同的内置模组。请先在启动器的「模组」页面解决冲突，再重新安装。"
+!endif
+LangString UninstallLink ${LANG_ENGLISH} "Uninstall ${APP_NAME}"
+LangString UninstallLink ${LANG_SIMPCHINESE} "卸载 ${APP_NAME}"
 
 !ifdef INTEGRATED
 ; Respect both suffixes recognized by the native Mods page. Do not silently
@@ -92,7 +106,7 @@ Section "Install" SecInstall
     !insertmacro CheckMod "Kerosene.asi"
     Goto install_bundle
     conflict:
-      MessageBox MB_OK|MB_ICONSTOP "Multiple copies of a bundled mod are present. Resolve the conflict in Mods first." /SD IDOK
+      MessageBox MB_OK|MB_ICONSTOP "$(ModConflict)" /SD IDOK
       Abort
     install_bundle:
     File /r /x ViceHook.dll /x Kerosene.asi "${PAYLOAD}\*.*"
@@ -129,7 +143,9 @@ Section "Install" SecInstall
   ; Start Menu and Desktop shortcuts (WorkingDirectory = $INSTDIR)
   CreateDirectory "$SMPROGRAMS\${APP_NAME}"
   CreateShortCut "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk" "$INSTDIR\vodka-launcher.exe" "" "$INSTDIR\vodka-launcher.exe" 0
-  CreateShortCut "$SMPROGRAMS\${APP_NAME}\Uninstall ${APP_NAME}.lnk" "$INSTDIR\Uninstall.exe"
+  Delete "$SMPROGRAMS\${APP_NAME}\Uninstall ${APP_NAME}.lnk"
+  Delete "$SMPROGRAMS\${APP_NAME}\卸载 ${APP_NAME}.lnk"
+  CreateShortCut "$SMPROGRAMS\${APP_NAME}\$(UninstallLink).lnk" "$INSTDIR\Uninstall.exe"
   CreateShortCut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\vodka-launcher.exe" "" "$INSTDIR\vodka-launcher.exe" 0
 SectionEnd
 
@@ -138,6 +154,7 @@ Section "Uninstall"
   Delete "$DESKTOP\${APP_NAME}.lnk"
   Delete "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk"
   Delete "$SMPROGRAMS\${APP_NAME}\Uninstall ${APP_NAME}.lnk"
+  Delete "$SMPROGRAMS\${APP_NAME}\卸载 ${APP_NAME}.lnk"
   RMDir "$SMPROGRAMS\${APP_NAME}"
 
   ; Remove only files/folders installed by VODKA (preserve user files if any)

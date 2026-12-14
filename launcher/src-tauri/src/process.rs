@@ -502,14 +502,16 @@ fn prepare_command_for_adapter(
             child.env("LARP_MNK_BINDINGS", bindings);
         }
         child.env("LARP_OVERLAY_THEME", overlay_theme_env(&config.theme));
-        // The plugin reads this fallback only when its own language is unset.
+        // Use the launcher language for the panels, independent of game subtitles.
         // Keep it outside LARP_* so it never changes shader cache identity.
         let language = if config.language == "auto" {
             config::system_language().unwrap_or_else(|| "en".into())
         } else {
             config.language.clone()
         };
+        child.env("VODKA_OVERLAY_LANGUAGE", &language);
         child.env("VODKA_KEROSENE_LANGUAGE", language);
+        child.env("VODKA_LANGUAGE_EXPLICIT", if config.language == "auto" { "0" } else { "1" });
     }
 
     // Balanced looks up Play's warm manifest before checking previously drawn shaders.
@@ -3054,11 +3056,17 @@ mod tests {
         let prep = prepare_command(&cfg, root, Kind::Shaders).unwrap();
         for (key, value) in [
             ("LARP_OVERLAY_THEME", "paper;accent=#ff5500"),
+            ("VODKA_OVERLAY_LANGUAGE", "zh-CN"),
             ("VODKA_KEROSENE_LANGUAGE", "zh-CN"),
+            ("VODKA_LANGUAGE_EXPLICIT", "1"),
         ] {
             assert_eq!(child_env(&play, key), Some(std::ffi::OsStr::new(value)));
             assert!(child_env(&prep, key).is_none());
         }
+        cfg.language = "auto".into();
+        let auto = prepare_command(&cfg, root, Kind::Play).unwrap();
+        assert_eq!(child_env(&auto, "VODKA_LANGUAGE_EXPLICIT"), Some(std::ffi::OsStr::new("0")));
+        assert_eq!(child_env(&auto, "VODKA_OVERLAY_LANGUAGE"), child_env(&auto, "VODKA_KEROSENE_LANGUAGE"));
     }
 
     #[test]

@@ -39,6 +39,7 @@ const catalogs: Record<Locale, () => Promise<Messages>> = {
 
 let language: Locale = 'en'
 let messages: Messages = {}
+export let nativeText: ((source: string, translate: typeof t) => string | undefined) | undefined
 let request = 0
 
 export function systemLocale(tags: readonly string[]): Locale {
@@ -61,9 +62,13 @@ export async function setLanguage(value: string, system: string | null): Promise
   const serial = ++request
   const preference = Object.hasOwn(catalogs, value) ? value as Locale : 'auto'
   const next = preference === 'auto' ? systemLocale(system ? [system] : navigator.languages) : preference
-  const table = await catalogs[next]()
+  const [table, native] = await Promise.all([
+    catalogs[next](),
+    next === 'zh-CN' ? import('./locales/zh-CN/native') : undefined,
+  ])
   if (serial !== request) return null
   messages = table
+  nativeText = native?.nativeText
   language = next
   document.documentElement.lang = next
   document.documentElement.dir = next === 'ar' ? 'rtl' : 'ltr'

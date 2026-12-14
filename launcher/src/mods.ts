@@ -1,4 +1,5 @@
 import bundle from '../../integration/upstreams.json' with { type: 'json' }
+import { backendText } from './backend-text'
 import { icons } from './controls'
 import { t } from './i18n'
 import { esc, renderSwitch } from './ui'
@@ -86,7 +87,7 @@ export function renderMods(list: ModList | undefined, extra: string, nativeOff: 
     <div class="mod-head"><p class="setting-desc">${esc(t('Only add mods you trust. Copy .dll or .asi files directly into the mods folder.'))}</p>${refresh}</div>
     ${busy ? `<p class="callout" role="status">${esc(t('Stop the current operation before changing mods.'))}</p>` : ''}
     ${list.warnings.length ? `<details class="mod-warning"><summary>${esc(t('Check your mod folders.'))}</summary>
-      ${list.warnings.map(warning => `<bdi class="mod-path">${esc(warning)}</bdi>`).join('')}</details>` : ''}
+      ${list.warnings.map(warning => `<bdi class="mod-path">${esc(backendText(warning))}</bdi>`).join('')}</details>` : ''}
     <section class="card">
       ${row(t('Native mods'), { kind: 'native' }, !disabled, list.noMods ? 'LARP_NO_MODS=1' : '', list.noMods)}
       ${native || `<p class="setting-desc">${esc(t('Select the game folder and vodka.exe.'))}</p>`}

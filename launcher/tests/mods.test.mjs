@@ -6,7 +6,7 @@ import { runtimePlan, vendor } from '../src/runtimePlan.ts'
 
 registerHooks({
   resolve(specifier, context, next) {
-    return next(/^(\.\/locales\/|\.\/(controls|ui|i18n)$)/.test(specifier) ? specifier + '.ts' : specifier, context)
+    return next(/^(\.\/locales\/|\.\/(controls|ui|i18n|backend-text)$)/.test(specifier) ? specifier + '.ts' : specifier, context)
   },
 })
 const { renderMods } = await import('../src/mods.ts')
@@ -97,4 +97,19 @@ test('the bundled menu reports file state without claiming a disabled or shadowe
   assert.equal(state(), 'Duplicate name')
   menu.conflict = true
   assert.equal(state(), 'File conflict')
+})
+
+test('Simplified Chinese mod warnings translate nested causes and escape file names', async () => {
+  globalThis.document = { documentElement: {} }
+  await setLanguage('zh-CN')
+  const list = fixture()
+  list.warnings = [
+    'Extra mods folder: Linked paths cannot be managed: D:\\<unsafe>\\mods',
+    'VISE: VISE proxy is missing',
+  ]
+  const html = renderMods(list, 'other', false, false)
+  assert.ok(html.includes('额外模组文件夹：无法管理链接路径：D:\\&lt;unsafe&gt;\\mods'))
+  assert.ok(html.includes('VISE：缺少 VISE 代理文件'))
+  assert.doesNotMatch(html, /<unsafe>|Linked paths|is missing/)
+  await setLanguage('en')
 })

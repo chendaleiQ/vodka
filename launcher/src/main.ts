@@ -2807,7 +2807,7 @@ function createLogRowElement(line: StoredLogLine): HTMLDivElement {
 
   const src = document.createElement('span')
   src.className = 'log-src'
-  src.textContent = line.source === 'stdout' ? 'OUT' : line.source === 'stderr' ? 'ERR' : 'SYS'
+  src.textContent = t(line.source === 'stdout' ? 'OUT' : line.source === 'stderr' ? 'ERR' : 'SYS')
 
   const msg = document.createElement('span')
   msg.className = 'log-msg'

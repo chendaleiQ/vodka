@@ -246,3 +246,23 @@ test('rollback drains nested writes and ignores late path validation and stale p
   assert.equal(s.requests.length, 2)
   assert.equal(s.config.paths.larpExe, core)
 })
+
+test('Simplified Chinese version picker localizes both confirmation steps and preserves the chosen tag', async () => {
+  const catalog = (await import('../src/locales/zh-CN.ts')).default
+  const s = fixture()
+  s.t = s.tx = (key, arg) => catalog[key].replace('{0}', arg)
+  const dialog = await open(s)
+  assert.match(dialog.innerHTML, /历史版本/)
+  assert.match(dialog.innerHTML, /回退版本/)
+  assert.equal(dialog.picker.options[0].text, '选择版本')
+  dialog.picker.choose('0.5.5')
+  dialog.next.click()
+  assert.equal(dialog.title.textContent, '要安装 VODKA v0.5.5 吗？')
+  assert.match(dialog.status.textContent, /游戏和存档/)
+  assert.equal(dialog.next.textContent, '安装并重启')
+  dialog.next.click()
+  await tick()
+  assert.equal(s.requests.at(-1).args.version, 'v0.5.5')
+  s.requests.at(-1).resolve({})
+  await tick()
+})
