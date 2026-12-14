@@ -1,0 +1,190 @@
+name: VODKA + Kerosene
+
+on:
+  schedule:
+    - cron: '23 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: 'Publish another patch even if neither upstream has changed'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: integrated-release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.repository == 'chendaleiQ/vodka' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.sync.outputs.tag }}
+      commit: ${{ steps.sync.outputs.commit }}
+      kerosene: ${{ steps.sync.outputs.kerosene }}
+      vodka_tag: ${{ steps.sync.outputs.vodka_tag }}
+      kerosene_tag: ${{ steps.sync.outputs.kerosene_tag }}
+      build: ${{ steps.candidate.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolve both upstreams and merge in a temporary checkout
+        id: sync
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUMP: ${{ inputs.bump }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          args=()
+          if [ "$BUMP" = true ]; then args+=(--force); fi
+          python3 -B integration/sync.py "${args[@]}"
+      - id: candidate
+        env:
+          TAG: ${{ steps.sync.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$TAG" --json isDraft,isPrerelease --jq '.isDraft == false and .isPrerelease == false' | grep -qx true; then
+            echo "Already released $TAG"
+            exit 0
+          fi
+          git bundle create "$RUNNER_TEMP/candidate.bundle" HEAD
+          echo "build=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: steps.candidate.outputs.build == 'true'
+        with:
+          name: candidate
+          path: ${{ runner.temp }}/candidate.bundle
+          retention-days: 3
+          if-no-files-found: error
+
+  windows:
+    needs: prepare
+    if: needs.prepare.outputs.build == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [check, package]
+    runs-on: windows-2025
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      CANDIDATE: ${{ needs.prepare.outputs.commit }}
+      KEROSENE_COMMIT: ${{ needs.prepare.outputs.kerosene }}
+      KEROSENE_TAG: ${{ needs.prepare.outputs.kerosene_tag }}
+      VODKA_TEST_RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+      CARGO_PROFILE_TEST_DEBUG: 0
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: candidate
+          path: ${{ runner.temp }}
+      - name: Check out the candidate without write credentials
+        run: |
+          git -c core.autocrlf=false clone -q "$env:RUNNER_TEMP/candidate.bundle" .
+          if ($LASTEXITCODE -ne 0 -or (git rev-parse HEAD) -ne $env:CANDIDATE) { throw 'Incorrect candidate' }
+          git config core.autocrlf false
+          git -c core.autocrlf=false clone -q --branch $env:KEROSENE_TAG --depth 1 https://github.com/ACDevkit/Kerosene.git "$env:RUNNER_TEMP/Kerosene"
+          if ($LASTEXITCODE -ne 0 -or (git -C "$env:RUNNER_TEMP/Kerosene" rev-parse HEAD) -ne $env:KEROSENE_COMMIT) { throw 'Incorrect plugin source' }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm install --global pnpm@11.21.0
+      - name: Check updates, packaging and Windows runtime
+        if: matrix.task == 'check'
+        run: |
+          python -B -m unittest discover -s integration -p test_release.py -v
+          if ($LASTEXITCODE) { throw 'Release tests failed' }
+          python -B integration/test_kerosene.py "$env:RUNNER_TEMP/Kerosene"
+          if ($LASTEXITCODE) { throw 'Plugin tests failed' }
+          ./scripts/tests/build-release.ps1
+          ./scripts/check.ps1
+      - name: Build the offline plugin from pinned source
+        if: matrix.task == 'package'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $src = "$env:RUNNER_TEMP/Kerosene"
+          git -C $src apply --ignore-space-change "$PWD/integration/kerosene.patch"
+          if ($LASTEXITCODE) { throw 'Kerosene integration conflict' }
+          cmd /d /c "call `"$src\build.bat`" < nul"
+          if ($LASTEXITCODE) { throw 'Kerosene build failed' }
+          $version = $env:KEROSENE_TAG.Substring(1)
+          if ((Get-Item "$src/build/Kerosene.asi").VersionInfo.ProductVersion -ne $version) { throw 'Plugin version mismatch' }
+          gh release download $env:KEROSENE_TAG --repo ACDevkit/Kerosene --pattern "Kerosene-$version-larp.zip" --output "$env:RUNNER_TEMP/larp.zip"
+      - name: Build VODKA and package one installer
+        if: matrix.task == 'package'
+        run: |
+          if (!(Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe") -and !(Get-Command makensis -ErrorAction SilentlyContinue)) {
+            choco install nsis --yes --no-progress
+            if ($LASTEXITCODE) { throw 'NSIS installation failed' }
+          }
+          ./scripts/build-release.ps1 -SkipInstaller
+          python -B integration/package.py "$env:RUNNER_TEMP/Kerosene" "$env:RUNNER_TEMP/larp.zip"
+      - name: Exercise Setup and the launcher's full replacement transaction
+        if: matrix.task == 'package'
+        run: |
+          ./integration/check-install.ps1
+          $env:VODKA_TEST_RELEASE_ZIP = (Resolve-Path 'dist/integrated/vodka-win64.zip').Path
+          $env:CARGO_TARGET_DIR = "$PWD/target/launcher"
+          cargo test --release --locked --manifest-path launcher/src-tauri/Cargo.toml verify_downloaded_history_fixture -- --ignored
+          if ($LASTEXITCODE) { throw 'Update transaction failed' }
+          if (!(Select-String 'fn verify_downloaded_history_fixture\(' launcher/src-tauri/src/updater/install.rs)) { throw 'Missing upgrade fixture' }
+      - uses: actions/upload-artifact@v4
+        if: matrix.task == 'package'
+        with:
+          name: windows
+          path: dist/integrated/*
+          retention-days: 7
+          if-no-files-found: error
+
+  publish:
+    needs: [prepare, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      CANDIDATE: ${{ needs.prepare.outputs.commit }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+      CORE: ${{ needs.prepare.outputs.vodka_tag }}
+      PLUGIN: ${{ needs.prepare.outputs.kerosene_tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: candidate
+          path: ${{ runner.temp }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows
+          path: release
+      - name: Promote only the verified revision and publish all assets together
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git fetch --no-tags "$RUNNER_TEMP/candidate.bundle" HEAD
+          test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE"
+          git merge-base --is-ancestor "$GITHUB_SHA" "$CANDIDATE"
+          git diff --exit-code "$GITHUB_SHA" "$CANDIDATE" -- .github
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+          cd release
+          sha256sum VODKA-Setup.exe vodka-win64.zip Kerosene-source.zip | sort > "$RUNNER_TEMP/sums"
+          tr -d '\r' < SHA256SUMS.txt | sort | diff - "$RUNNER_TEMP/sums"
+          git push origin "$CANDIDATE:refs/heads/main" "$CANDIDATE:refs/tags/$TAG" --atomic
+          printf '%s\n\n%s\n\n%s\n' \
+            "Windows x64 · VODKA $CORE + Kerosene $PLUGIN · 离线模式" \
+            '下载 VODKA-Setup.exe，关闭游戏和启动器后安装。后续用启动器检查更新。请自备游戏文件。' \
+            'F4 打开扩展菜单，F7 切换第一人称，F9 显示性能面板，F10 打开设置。整合版由社区维护，包含 KLVS and Z-ROX 的研究成果。' > "$RUNNER_TEMP/notes"
+          gh release create "$TAG" VODKA-Setup.exe vodka-win64.zip SHA256SUMS.txt Kerosene-source.zip \
+            --verify-tag --latest --title "VODKA + Kerosene $TAG" --notes-file "$RUNNER_TEMP/notes"

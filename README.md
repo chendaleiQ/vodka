@@ -1,3 +1,17 @@
+# VODKA + Kerosene · Windows x64 整合版
+
+**[下载 VODKA-Setup.exe](https://github.com/chendaleiQ/vodka/releases/latest/download/VODKA-Setup.exe)** · [版本与 SHA-256](https://github.com/chendaleiQ/vodka/releases/latest) · [自动构建](https://github.com/chendaleiQ/vodka/actions/workflows/integrated.yml)
+
+这是 chendaleiQ 维护的社区分叉，基于 [skuza 的 VODKA](https://github.com/skuza-oss/vodka) 与 [ACDevkit 的 Kerosene](https://github.com/ACDevkit/Kerosene)。只用于离线故事模式。请自行准备受支持的游戏文件（Xbox Series 1.0.2.1）并在启动器检查运行库。
+
+1. 退出游戏和启动器，运行安装包。已有 VODKA 时选择原安装目录。手动装过其他加载器的用户，建议先备份或使用独立目录。启动器沿用原版设置位置。
+2. 在「模组」查看两个组件的版本与状态。开启原生模组、ViceHook 和 Kerosene 后，默认用 **F4** 打开扩展菜单。**F7** 由 VODKA 切换第一人称，**F9** 查看性能，**F10** 修改画面和控制。Kerosene 默认使用 VODKA 主题，旧设置可在其外观菜单中选择 VODKA。
+3. 后续通过启动器「检查更新」安装并重启，或再次运行上面的安装包。自更新和回退只读取本仓库的 1.x 整合版。首次从官方版迁移请运行一次整合版安装包。
+
+本仓库按两个上游的 GitHub 最新正式发布检查更新，包含被上游标记为正式发布的 Kerosene alpha。自动合并冲突或测试失败时不发布。安装包不含游戏和存档。当前组件版本、构建方式、许可及验证范围见 [整合说明](integration/README.md)。特别致谢 KLVS and Z-ROX。下方保留上游 VODKA 说明，其中的镜像、Linux 包及旧版回退范围只适用于原版。
+
+---
+
 # VODKA
 
 **[💬 Join VODKA on Fluxer](https://fluxer.gg/KWtkSeP9)** · **[☕ Support on Ko-fi](https://ko-fi.com/skuza)**

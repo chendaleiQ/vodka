@@ -23,7 +23,11 @@ Unicode True
 !endif
 
 !define APP_NAME "VODKA"
-!define PUBLISHER "skuza-oss"
+!ifdef INTEGRATED
+  !define PUBLISHER "chendaleiQ (VODKA + Kerosene)"
+!else
+  !define PUBLISHER "skuza-oss"
+!endif
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}"
 !define APP_KEY "Software\${APP_NAME}"
 
@@ -57,12 +61,48 @@ ShowUnInstDetails show
 
 !insertmacro MUI_LANGUAGE "English"
 
+!ifdef INTEGRATED
+; Respect both suffixes recognized by the native Mods page. Do not silently
+; enable an existing disabled plugin when the user upgrades with Setup.
+!macro CheckMod NAME
+  IfFileExists "$INSTDIR\mods\${NAME}.off" 0 +3
+    IfFileExists "$INSTDIR\mods\${NAME}.disabled" conflict 0
+    IfFileExists "$INSTDIR\mods\${NAME}" conflict 0
+  IfFileExists "$INSTDIR\mods\${NAME}.disabled" 0 +2
+    IfFileExists "$INSTDIR\mods\${NAME}" conflict 0
+!macroend
+
+!macro InstallMod NAME
+  StrCpy $0 "${NAME}"
+  IfFileExists "$INSTDIR\mods\${NAME}.off" 0 +2
+    StrCpy $0 "${NAME}.off"
+  IfFileExists "$INSTDIR\mods\${NAME}.disabled" 0 +2
+    StrCpy $0 "${NAME}.disabled"
+  File /oname=$0 "${PAYLOAD}\mods\${NAME}"
+!macroend
+!endif
+
 Section "Install" SecInstall
   SetOutPath "$INSTDIR"
 
   ; Copy only the release payload; never delete user-downloaded runtimes
   ; (dlss, fsr, streamline, D3D12, xess, mfg, mods, bindings.ini) on upgrade.
-  File /r "${PAYLOAD}\*.*"
+  !ifdef INTEGRATED
+    !insertmacro CheckMod "ViceHook.dll"
+    !insertmacro CheckMod "Kerosene.asi"
+    Goto install_bundle
+    conflict:
+      MessageBox MB_OK|MB_ICONSTOP "Multiple copies of a bundled mod are present. Resolve the conflict in Mods first." /SD IDOK
+      Abort
+    install_bundle:
+    File /r /x ViceHook.dll /x Kerosene.asi "${PAYLOAD}\*.*"
+    SetOutPath "$INSTDIR\mods"
+    !insertmacro InstallMod "ViceHook.dll"
+    !insertmacro InstallMod "Kerosene.asi"
+    SetOutPath "$INSTDIR"
+  !else
+    File /r "${PAYLOAD}\*.*"
+  !endif
 
   ; Save install dir for future upgrades
   WriteRegStr HKCU "${APP_KEY}" "InstallDir" "$INSTDIR"
