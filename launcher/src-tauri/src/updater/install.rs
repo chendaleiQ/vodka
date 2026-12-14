@@ -8,7 +8,42 @@ pub(super) struct Package {
     vodka: bool,
 }
 
-pub(super) fn unpack(archive_file: File, rollback: Option<&str>) -> Result<Package> {
+// Both the latest release and an explicitly requested rollback must install
+// one complete, matched build. Never infer the tag from the downloaded ZIP.
+pub(super) fn unpack(archive_file: File, tag: &str) -> Result<Package> {
+    let package = read_archive(archive_file)?;
+    let launcher = package
+        .launcher
+        .as_deref()
+        .context("Release requires a launcher")?;
+    let mut required = bundled_files().clone();
+    let mut has_shader = false;
+    for (path, bytes) in &package.entries {
+        ensure!(path != Path::new("larp.exe"), "Unexpected legacy runtime");
+        if path.starts_with("shader-replace") && path.extension().is_some_and(|e| e == "dxil") {
+            has_shader |= !bytes.is_empty();
+        }
+        if bundled_plugin(path) {
+            ensure!(
+                bytes.starts_with(b"MZ"),
+                "Invalid bundled plugin: {}",
+                path.display()
+            );
+        }
+        if !bytes.is_empty() {
+            required.remove(path.to_string_lossy().replace('\\', "/").as_str());
+        }
+    }
+    if let Some(path) = required.iter().min() {
+        bail!("Missing or empty integrated release file: {path}");
+    }
+    ensure!(has_shader, "Missing replacement shaders");
+    // read_archive puts the core first and rejects a package without a core.
+    history::verify_pair(tag, &package.entries[0].1, launcher)?;
+    Ok(package)
+}
+
+pub(super) fn read_archive(archive_file: File) -> Result<Package> {
     let mut archive = ZipArchive::new(archive_file).context("Opening downloaded ZIP archive")?;
     let mut entries: Vec<(PathBuf, Vec<u8>)> = Vec::new();
     let mut launcher_bytes: Option<Vec<u8>> = None;
@@ -87,16 +122,6 @@ pub(super) fn unpack(archive_file: File, rollback: Option<&str>) -> Result<Packa
     };
     entries.sort_by_key(|(rel, _)| rel != Path::new(core));
 
-    if let Some(tag) = rollback {
-        ensure!(
-            installed_vodka_exe && !paths.contains("larp.exe"),
-            "This release predates paired VODKA builds"
-        );
-        let launcher = launcher_bytes
-            .as_deref()
-            .context("Rollback requires a launcher")?;
-        history::verify_pair(tag, &entries[0].1, launcher)?;
-    }
     Ok(Package {
         entries,
         launcher: launcher_bytes,
@@ -450,6 +475,49 @@ pub(super) fn rollback_root(base: &Path, current: &Path, selected: &Path) -> Res
     Ok(core.parent().context("Missing VODKA directory")?.to_owned())
 }
 
+fn bundled_plugin(path: &Path) -> bool {
+    path == Path::new("mods/ViceHook.dll") || path == Path::new("mods/Kerosene.asi")
+}
+
+// Match the native mod manager's two accepted suffixes, including on
+// case-sensitive volumes. Never create a live copy of a disabled plugin.
+fn plugin_destination(dest: &Path) -> Result<PathBuf> {
+    let dir = dest.parent().context("Missing plugin directory")?;
+    let name = dest.file_name().context("Missing plugin name")?;
+    let mut existing = None;
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let Ok(file) = entry.file_name().into_string() else {
+            continue;
+        };
+        let base = match file.rsplit_once('.') {
+            Some((base, suffix))
+                if suffix.eq_ignore_ascii_case("off")
+                    || suffix.eq_ignore_ascii_case("disabled") =>
+            {
+                base
+            }
+            _ => &file,
+        };
+        if !name.eq_ignore_ascii_case(base) {
+            continue;
+        }
+        let candidate = entry.path();
+        ensure!(
+            metadata(&candidate)?.is_some_and(|m| m.is_file()),
+            "Not a plugin file: {}",
+            candidate.display()
+        );
+        ensure!(
+            existing.is_none(),
+            "Conflicting enabled or disabled plugin copies: {}",
+            dest.display()
+        );
+        existing = Some(candidate);
+    }
+    Ok(existing.unwrap_or_else(|| dest.to_owned()))
+}
+
 pub(super) fn apply(
     package: Package,
     root: &Path,
@@ -469,7 +537,10 @@ pub(super) fn apply(
         let mut staged = Vec::with_capacity(package.entries.len());
         for (rel, bytes) in &package.entries {
             journal.ensure_parent(root, rel)?;
-            let dest = root.join(rel);
+            let mut dest = root.join(rel);
+            if bundled_plugin(rel) {
+                dest = plugin_destination(&dest)?;
+            }
             staged.push((stage(&dest, bytes)?, dest, bytes));
         }
         let canonical = root.join("vodka-launcher.exe");
@@ -572,14 +643,115 @@ mod tests {
         }
     }
 
-    #[test]
-    fn legacy_runner_cannot_be_a_rollback() {
+    fn integrated_zip(omit: &str) -> File {
         let mut writer = zip::ZipWriter::new(tempfile::tempfile().unwrap());
-        writer
-            .start_file("larp.exe", zip::write::SimpleFileOptions::default())
-            .unwrap();
-        writer.write_all(b"legacy").unwrap();
-        assert!(unpack(writer.finish().unwrap(), Some("v0.5.0")).is_err());
+        let mut add = |name: &str, bytes: &[u8]| {
+            if name != omit {
+                let options = zip::write::SimpleFileOptions::default()
+                    .compression_method(zip::CompressionMethod::Stored);
+                writer.start_file(name, options).unwrap();
+                writer.write_all(bytes).unwrap();
+            }
+        };
+        let core = b"MZ...VODKA-BUILD-ID:123456789abc-20261212000000;";
+        let mut launcher = core.to_vec();
+        for c in "VS_VERSION_INFO\0\0".encode_utf16() {
+            launcher.extend(c.to_le_bytes());
+        }
+        for word in [0xfeef04bdu32, 0x10000, 0x10000, 0, 0x10000, 0] {
+            launcher.extend(word.to_le_bytes());
+        }
+        add("vodka.exe", core);
+        add("vodka-launcher.exe", &launcher);
+        add("shader-replace/0123456789abcdef.pixel.dxil", b"shader");
+        for path in bundled_files() {
+            add(path, b"MZ new file");
+        }
+        for path in [
+            "mods/Kerosene/settings.ini",
+            "mods/other.asi",
+            "mods/Kerosene/scripts/local.lua",
+        ] {
+            add(path, b"must not install");
+        }
+        writer.finish().unwrap()
+    }
+
+    #[test]
+    fn integrated_releases_require_every_component_and_the_requested_version() {
+        for path in [
+            "mods/ViceHook.dll",
+            "mods/Kerosene.asi",
+            "mods/Kerosene/locales/zh-CN.ini",
+            "mods/Kerosene/pricedown/metrics.txt",
+            "licenses/THIRD-PARTY.txt",
+            "shader-replace/0123456789abcdef.pixel.dxil",
+        ] {
+            assert!(unpack(integrated_zip(path), "v1.0.0").is_err(), "{path}");
+        }
+        assert!(unpack(integrated_zip(""), "v1.0.1").is_err());
+        assert!(unpack(integrated_zip(""), "v0.7.1").is_err());
+        assert!(unpack(integrated_zip(""), "v1.0.0").is_ok());
+    }
+
+    #[test]
+    fn integrated_update_preserves_disabled_plugins_and_user_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let disabled = ["mods/ViceHook.dll.OFF", "mods/Kerosene.asi.disabled"];
+        let custom = [
+            "mods/Kerosene/settings.ini",
+            "mods/other.asi",
+            "mods/Kerosene/scripts/local.lua",
+        ];
+        fs::create_dir_all(root.join("mods/Kerosene/scripts")).unwrap();
+        for path in disabled.into_iter().chain(custom) {
+            fs::write(root.join(path), b"original").unwrap();
+        }
+        let current = root.join("vodka-launcher.exe");
+        fs::write(&current, b"launcher").unwrap();
+        for fail in [true, false] {
+            let package = unpack(integrated_zip(""), "v1.0.0").unwrap();
+            let result = apply(package, root, Some(&current), |_| {
+                if fail {
+                    bail!("restart failed");
+                }
+                Ok(())
+            });
+            assert_eq!(result.is_err(), fail);
+            for path in disabled {
+                let expected: &[u8] = if fail { b"original" } else { b"MZ new file" };
+                assert_eq!(fs::read(root.join(path)).unwrap(), expected);
+            }
+            for path in custom {
+                assert_eq!(fs::read(root.join(path)).unwrap(), b"original");
+            }
+            assert!(!root.join("mods/ViceHook.dll").exists());
+            assert!(!root.join("mods/Kerosene.asi").exists());
+            assert_eq!(root.join("mods/Kerosene/banner.png").is_file(), !fail);
+        }
+    }
+
+    #[test]
+    fn ambiguous_plugin_state_aborts_before_replacing_any_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir(root.join("mods")).unwrap();
+        let originals = [
+            "vodka.exe",
+            "mods/Kerosene.asi",
+            "mods/Kerosene.asi.disabled",
+        ];
+        for path in originals {
+            fs::write(root.join(path), b"original").unwrap();
+        }
+        let package = unpack(integrated_zip(""), "v1.0.0").unwrap();
+        let error = apply(package, root, None, |_| panic!()).unwrap_err();
+        assert!(error.to_string().contains("Conflicting"));
+        for path in originals {
+            assert_eq!(fs::read(root.join(path)).unwrap(), b"original");
+        }
+        assert!(!root.join("mods/ViceHook.dll").exists());
     }
 
     #[cfg(windows)]
@@ -869,11 +1041,22 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "Pass an official release ZIP and its tag via VODKA_TEST_RELEASE_ZIP and VODKA_TEST_RELEASE_TAG"]
+    #[ignore = "Pass an integrated release ZIP and its tag via VODKA_TEST_RELEASE_ZIP and VODKA_TEST_RELEASE_TAG"]
     fn verify_downloaded_history_fixture() {
         let file = File::open(std::env::var_os("VODKA_TEST_RELEASE_ZIP").unwrap()).unwrap();
         let tag = std::env::var("VODKA_TEST_RELEASE_TAG").unwrap();
-        let package = unpack(file, Some(&tag)).unwrap();
+        // Packaged files outside the updater allowlist would silently work on
+        // fresh installs only. Catch additions before publishing the release.
+        let archive = ZipArchive::new(file).unwrap();
+        for name in archive.file_names() {
+            if name.starts_with("mods/") || name.starts_with("licenses/") {
+                assert!(
+                    allowed_release_entry(name).is_some(),
+                    "Unmanaged file: {name}"
+                );
+            }
+        }
+        let package = unpack(archive.into_inner(), &tag).unwrap();
         assert!(package.vodka && package.launcher.is_some());
         assert!(
             package
@@ -894,6 +1077,12 @@ mod tests {
         fs::write(&config, b"preserve me").unwrap();
         apply(package, root, Some(&current), |target| {
             ensure!(target == current, "Wrong restart path");
+            for path in bundled_files() {
+                ensure!(
+                    root.join(path).is_file(),
+                    "Missing installed component: {path}"
+                );
+            }
             history::verify_pair(&tag, &fs::read(&core)?, &fs::read(target)?)
         })
         .unwrap();

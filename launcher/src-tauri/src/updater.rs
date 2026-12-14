@@ -20,39 +20,8 @@ mod history;
 mod install;
 pub use history::previous_releases;
 
-pub const REPO: &str = "skuza-oss/vodka";
-
-/// Where releases are published. GitHub is asked first; the mirror on
-/// git.gtahub.st (Forgejo, same release JSON shape) is used when GitHub
-/// cannot be reached or its download fails.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Source {
-    GitHub,
-    Mirror,
-}
-
-impl Source {
-    fn name(self) -> &'static str {
-        match self {
-            Source::GitHub => "GitHub",
-            Source::Mirror => "git.gtahub.st",
-        }
-    }
-
-    fn api(self) -> &'static str {
-        match self {
-            Source::GitHub => "https://api.github.com/repos/skuza-oss/vodka/releases",
-            Source::Mirror => "https://git.gtahub.st/api/v1/repos/skuza/vodka/releases",
-        }
-    }
-
-    fn page(self) -> String {
-        match self {
-            Source::GitHub => format!("https://github.com/{REPO}/releases"),
-            Source::Mirror => "https://git.gtahub.st/skuza/vodka/releases".to_owned(),
-        }
-    }
-}
+// One release channel for the launcher, runner, and bundled mods.
+pub const REPO: &str = "chendaleiQ/vodka";
 pub const ASSET_NAME: &str = "vodka-win64.zip";
 pub const CHECKSUMS_NAME: &str = "SHA256SUMS.txt";
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -72,7 +41,6 @@ pub struct UpdateInfo {
     pub asset_url: Option<String>,
     pub asset_size: Option<u64>,
     pub checksums_url: Option<String>,
-    /// Which release host this came from ("GitHub" or "git.gtahub.st").
     pub source: String,
 }
 
@@ -239,22 +207,30 @@ fn allowed_update_url(url: &str) -> bool {
     let Some(rest) = url.strip_prefix("https://") else {
         return false;
     };
-    let host = rest.split('/').next().unwrap_or("");
-    matches!(
-        host,
-        "api.github.com"
-            | "github.com"
-            | "objects.githubusercontent.com"
-            | "release-assets.githubusercontent.com"
-            | "uploads.github.com"
-            | "git.gtahub.st"
-    )
+    let Some((host, path)) = rest.split_once('/') else {
+        return false;
+    };
+    match host {
+        "api.github.com" => path.starts_with(&format!("repos/{REPO}/releases/"))
+            || path.starts_with(&format!("repos/{REPO}/releases?")),
+        "github.com" => path.starts_with(&format!("{REPO}/releases/download/")),
+        // GitHub redirects downloads to its signed asset URLs.
+        "objects.githubusercontent.com" | "release-assets.githubusercontent.com" => true,
+        _ => false,
+    }
 }
 
 fn http_client(timeout: Duration) -> Result<Client> {
     Client::builder()
         .connect_timeout(Duration::from_secs(15))
         .timeout(timeout)
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.previous().len() < 10 && allowed_update_url(attempt.url().as_str()) {
+                attempt.follow()
+            } else {
+                attempt.stop()
+            }
+        }))
         .user_agent(format!("VODKA-Launcher/{CURRENT_VERSION}"))
         .build()
         .context("Creating HTTP client for updater")
@@ -285,18 +261,8 @@ fn append_suffix(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(os)
 }
 
-/// The latest release, from GitHub or, when GitHub fails, from the mirror.
 pub fn check() -> Result<UpdateInfo> {
-    match check_source(Source::GitHub) {
-        Ok(info) => Ok(info),
-        Err(github) => check_source(Source::Mirror).map_err(|mirror| {
-            anyhow!("Could not check for updates. GitHub: {github:#}. git.gtahub.st: {mirror:#}")
-        }),
-    }
-}
-
-fn check_source(source: Source) -> Result<UpdateInfo> {
-    history::release(source, None)
+    history::latest()
 }
 
 fn emit_progress(app: &AppHandle, stage: &str, message: impl Into<String>, bytes: u64, total: Option<u64>) {
@@ -432,6 +398,50 @@ fn download_verified_zip(
     Ok(temp)
 }
 
+// Only files shipped by the integrated distribution belong here. In particular
+// Kerosene settings, custom themes, extra ASIs, and scripts remain user-owned.
+fn bundled_files() -> &'static std::collections::HashSet<String> {
+    static FILES: std::sync::OnceLock<std::collections::HashSet<String>> = std::sync::OnceLock::new();
+    FILES.get_or_init(|| {
+        let mut files: std::collections::HashSet<_> = [
+            "mods/ViceHook.dll", "mods/Kerosene.asi",
+            "licenses/Kerosene-LICENSE.txt", "licenses/ViceHook-LICENSE.txt",
+            "licenses/ViceHook-NOTICE.md", "licenses/THIRD-PARTY.txt", "licenses/Archivo-OFL.txt",
+        ].into_iter().map(String::from).collect();
+        for name in [
+            "banner.png", "locations.txt", "objects.txt", "peds.txt", "scenarios.txt",
+            "vehicle_model_parts.txt", "vehicle_parts.txt", "vehicles.txt", "weapons.txt",
+            "pricedown/metrics.txt", "themes/README.txt", "themes/midnight_gold.ini",
+        ] {
+            files.insert(format!("mods/Kerosene/{name}"));
+        }
+        for code in ["de-DE", "en-US", "es-MX", "fr-FR", "pt-BR", "ru-RU", "tr-TR", "zh-CN"] {
+            files.insert(format!("mods/Kerosene/locales/{code}.ini"));
+        }
+        for prefix in ["g", "w"] {
+            for glyph in 33..=126 {
+                files.insert(format!("mods/Kerosene/pricedown/{prefix}_{glyph:03}.png"));
+            }
+        }
+        for name in [
+            "bokeh_gold", "bokeh_green", "bokeh_red", "bulb_blue", "bulb_gold", "bulb_green",
+            "bulb_red", "bulb_white", "dot", "flake_0", "flake_1", "flake_2", "flake_3",
+            "glow_blue", "glow_gold", "glow_green", "glow_red", "glow_white", "holly_left",
+            "holly_right", "snowcap", "star", "stripe",
+        ] {
+            files.insert(format!("mods/Kerosene/xmas/{name}.png"));
+        }
+        files
+    })
+}
+
+fn bundled_locale(path: &str) -> bool {
+    let Some(code) = path.strip_prefix("mods/Kerosene/locales/").and_then(|s| s.strip_suffix(".ini")) else {
+        return false;
+    };
+    matches!(code.as_bytes(), [b'a'..=b'z', b'a'..=b'z', b'-', b'A'..=b'Z', b'A'..=b'Z'])
+}
+
 /// Relative path allowed to be extracted from a VODKA release archive.
 /// Never touches `data/`, `cache/`, runtime DLL folders, `launcher-config.json`, or game files.
 fn allowed_release_entry(raw: &str) -> Option<PathBuf> {
@@ -439,6 +449,9 @@ fn allowed_release_entry(raw: &str) -> Option<PathBuf> {
     let trimmed = normalized.trim_start_matches("./");
     if trimmed.is_empty() || trimmed.ends_with('/') {
         return None;
+    }
+    if bundled_files().contains(trimmed) || bundled_locale(trimmed) {
+        return Some(PathBuf::from(trimmed));
     }
     let path = Path::new(trimmed);
     let mut clean = PathBuf::new();
@@ -485,7 +498,7 @@ fn allowed_release_entry(raw: &str) -> Option<PathBuf> {
 
 #[cfg(test)]
 fn apply_archive(archive_file: File, install_dir: &Path) -> Result<(Option<Vec<u8>>, bool)> {
-    let package = install::unpack(archive_file, None)?;
+    let package = install::read_archive(archive_file)?;
     install::apply(package, install_dir, None, |_| Ok(()))
 }
 
@@ -575,9 +588,9 @@ impl UpdateTarget<'_> {
     }
 }
 
-/// Resolve the selected tag again. Only the official release hosts determine what to install.
+/// Resolve the selected tag again. Only the integrated GitHub release determines what to install.
 pub fn install_and_restart(app: &AppHandle, base: &Path, core_exe: &Path, version: Option<&str>) -> Result<UpdateInfo> {
-    let mut info = match version {
+    let info = match version {
         Some(tag) => history::rollback(tag)?,
         None => check()?,
     };
@@ -595,31 +608,10 @@ pub fn install_and_restart(app: &AppHandle, base: &Path, core_exe: &Path, versio
     let install_dir = target.root()?;
 
     let client = http_client(Duration::from_secs(300))?;
-    let download = |info: &UpdateInfo| -> Result<install::Package> {
-        let temp = download_verified_zip(app, &client, info, &install_dir)?;
-        let archive = temp.reopen().context("Reopening downloaded update archive")?;
-        install::unpack(archive, version)
-    };
-    let package = match download(&info) {
-        Ok(package) => package,
-        // GitHub answered the check but the download failed: take the same
-        // version from the mirror, verified against the mirror's checksums.
-        Err(github) if info.source == Source::GitHub.name() => {
-            let mirror = history::release(Source::Mirror, Some(&format!("v{}", info.latest_version))).map_err(|e| {
-                anyhow!("Download from GitHub failed ({github:#}); the mirror could not be reached either ({e:#})")
-            })?;
-            ensure!(
-                mirror.latest_version == info.latest_version,
-                "Download from GitHub failed ({github:#}); the mirror does not have v{} yet",
-                info.latest_version
-            );
-            let package = download(&mirror)
-                .with_context(|| format!("GitHub download failed ({github:#}), then mirror download failed"))?;
-            info = mirror;
-            package
-        }
-        Err(error) => return Err(error),
-    };
+    let temp = download_verified_zip(app, &client, &info, &install_dir)?;
+    let archive = temp.reopen().context("Reopening downloaded update archive")?;
+    let package = install::unpack(archive, &format!("v{}", info.latest_version))?;
+    drop(temp);
 
     let transaction = CLOSE_GATE.begin_install()?;
     emit_progress(
@@ -726,7 +718,7 @@ mod tests {
             zip.start_file(name, SimpleFileOptions::default()).unwrap();
             zip.write_all(b"replacement").unwrap();
         }
-        install::unpack(zip.finish().unwrap(), None).unwrap()
+        install::read_archive(zip.finish().unwrap()).unwrap()
     }
 
     #[test]
@@ -985,14 +977,12 @@ mod tests {
     }
 
     #[test]
-    fn legacy_core_archive_still_installs() {
-        let dir = tempfile::tempdir().unwrap();
+    fn legacy_archive_is_not_an_integrated_update() {
         let mut writer = zip::ZipWriter::new(tempfile::tempfile().unwrap());
         writer.start_file("larp.exe", SimpleFileOptions::default()).unwrap();
         writer.write_all(b"legacy").unwrap();
-        let (launcher, migrated) = apply_archive(writer.finish().unwrap(), dir.path()).unwrap();
-        assert!(launcher.is_none() && !migrated);
-        assert_eq!(fs::read(dir.path().join("larp.exe")).unwrap(), b"legacy");
+        let file = writer.finish().unwrap();
+        assert!(install::unpack(file, "v1.0.0").is_err());
     }
 
     #[test]
@@ -1052,28 +1042,50 @@ mod tests {
 
     #[test]
     fn allowed_github_hosts_rejects_untrusted_urls() {
-        assert!(allowed_update_url(
-            "https://github.com/skuza-oss/vodka/releases/download/v0.2.0/vodka-win64.zip"
-        ));
-        assert!(allowed_update_url(
-            "https://objects.githubusercontent.com/abc/vodka-win64.zip"
-        ));
-        assert!(!allowed_update_url("http://github.com/skuza-oss/vodka"));
-        assert!(allowed_update_url(
-            "https://git.gtahub.st/attachments/0b5a598c-ceb8-453a-b96b-795148bcf850"
-        ));
-        assert!(!allowed_update_url("https://git.gtahub.st.evil.example/x.zip"));
-        assert!(!allowed_update_url("https://evil.example.com/vodka-win64.zip"));
+        for path in [
+            "https://github.com/chendaleiQ/vodka/releases/download/v1.0.0/vodka-win64.zip",
+            "https://api.github.com/repos/chendaleiQ/vodka/releases/latest",
+            "https://api.github.com/repos/chendaleiQ/vodka/releases?per_page=100",
+            "https://objects.githubusercontent.com/abc/vodka-win64.zip",
+            "https://release-assets.githubusercontent.com/github-production-release-asset/123",
+        ] {
+            assert!(allowed_update_url(path), "{path}");
+        }
+        for path in [
+            "http://github.com/chendaleiQ/vodka/releases/download/v1.0.0/vodka-win64.zip",
+            "https://github.com/skuza-oss/vodka/releases/download/v1.0.0/vodka-win64.zip",
+            "https://api.github.com/repos/skuza-oss/vodka/releases/latest",
+            "https://git.gtahub.st/attachments/abc",
+            "https://github.com.evil.example/x.zip",
+        ] {
+            assert!(!allowed_update_url(path), "{path}");
+        }
     }
 
-    /// Network: `cargo test -- --ignored mirror_release_is_usable`.
     #[test]
-    #[ignore]
-    fn mirror_release_is_usable() {
-        let info = check_source(Source::Mirror).expect("mirror answers");
-        assert_eq!(info.source, "git.gtahub.st");
+    fn bundled_files_exclude_user_settings_scripts_and_mods() {
+        assert_eq!(bundled_files().len(), 238);
+        for path in bundled_files() {
+            assert_eq!(allowed_release_entry(path).as_deref(), Some(Path::new(path)));
+        }
+        assert!(allowed_release_entry(r"mods\Kerosene\locales\ja-JP.ini").is_some());
+        for path in [
+            "mods/Other.dll", "mods/Kerosene.asi.off", "mods/ViceHook.dll.disabled",
+            "mods/Kerosene/settings.ini", "mods/Kerosene/config.json", "mods/Kerosene/scripts/main.lua",
+            "mods/Kerosene/locales/en-US.ini:ads", "mods/Kerosene/locales/xx-XX/evil.ini",
+            "mods/Kerosene/themes/custom.ini", "mods/Kerosene/pricedown/../settings.ini",
+            "mods/Kerosene/xmas/CON.png", "mods/Kerosene/vehicles.txt.", "licenses/unknown.txt",
+        ] {
+            assert!(allowed_release_entry(path).is_none(), "{path}");
+        }
+    }
+
+    #[test]
+    #[ignore = "Live read-only request to the integrated release repository"]
+    fn integrated_release_is_usable() {
+        let info = check().unwrap();
+        assert_eq!(info.source, "GitHub");
         assert!(info.asset_url.as_deref().is_some_and(allowed_update_url));
         assert!(info.checksums_url.as_deref().is_some_and(allowed_update_url));
-        println!("mirror latest v{} {:?}", info.latest_version, info.asset_url);
     }
 }
