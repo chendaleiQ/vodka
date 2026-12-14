@@ -34,8 +34,16 @@ function Invoke-Check([string]$Program, [string[]]$Arguments) {
 
 $repo = (Get-Item -LiteralPath (Join-Path $PSScriptRoot '..')).FullName
 $cargo = (Get-Command cargo -CommandType Application | Select-Object -First 1).Source
+$originalTemp = $env:TEMP
+$originalTmp = $env:TMP
 Push-Location -LiteralPath $repo
 try {
+    # Hosted Windows runners use RUNNER~1 in TEMP. Shell links expand that
+    # alias, so use the runner's full path for fixtures that compare paths.
+    if ($env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_TEMP) {
+        $env:TEMP = $env:RUNNER_TEMP
+        $env:TMP = $env:RUNNER_TEMP
+    }
     if ($Scope -ne 'Launcher') {
         Invoke-Check $cargo @(
             'test', '--locked', '--lib',
@@ -78,6 +86,8 @@ try {
         Invoke-Check $cargo @('test', '--locked')
     }
 } finally {
+    $env:TEMP = $originalTemp
+    $env:TMP = $originalTmp
     Pop-Location
 }
 Write-Host "$Scope checks passed."
