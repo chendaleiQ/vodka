@@ -5,7 +5,7 @@ on:
       panels:
         description: '要回放的面板'
         type: choice
-        options: [all, f4, overlay]
+        options: [all, f4, overlay, launcher]
         default: all
 
 permissions:
@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   overlay:
-    if: github.repository == 'chendaleiQ/vodka' && github.ref == 'refs/heads/main' && inputs.panels != 'f4'
+    if: github.repository == 'chendaleiQ/vodka' && github.ref == 'refs/heads/main' && (inputs.panels == 'all' || inputs.panels == 'overlay')
     runs-on: windows-2025
     timeout-minutes: 30
     env:
@@ -42,7 +42,7 @@ jobs:
           if-no-files-found: error
 
   menu:
-    if: github.repository == 'chendaleiQ/vodka' && github.ref == 'refs/heads/main' && inputs.panels != 'overlay'
+    if: github.repository == 'chendaleiQ/vodka' && github.ref == 'refs/heads/main' && (inputs.panels == 'all' || inputs.panels == 'f4')
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -92,3 +92,29 @@ jobs:
           path: frames/*.ppm
           if-no-files-found: error
           retention-days: 7
+
+  launcher:
+    if: github.repository == 'chendaleiQ/vodka' && github.ref == 'refs/heads/main' && (inputs.panels == 'all' || inputs.panels == 'launcher')
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm install --global pnpm@11.21.0
+      - run: pnpm --dir launcher install --frozen-lockfile
+      - run: pnpm --dir launcher build
+      - run: npm install --prefix integration/ui --no-save --package-lock=false playwright@1.62.0
+      - run: node integration/ui/node_modules/playwright/cli.js install chromium --only-shell
+      - name: Exercise launcher controls and record the actual Windows fonts
+        run: node integration/ui/record_launcher.cjs "$env:RUNNER_TEMP/frames"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: launcher
+          path: ${{ runner.temp }}/frames/
+          retention-days: 7
+          if-no-files-found: error
