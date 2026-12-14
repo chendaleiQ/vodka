@@ -14,7 +14,9 @@ use crate::settings::{Opt, RUN_OUTPUT, ours};
 
 const START: u16 = VALUE_AT;
 const END: u16 = WHEN_AT - 3;
-const RESET: &str = "[Reset]";
+fn reset_label() -> &'static str {
+    super::tr("[Reset]", "[重置]")
+}
 
 pub(super) fn row(opt: &Opt, selected: bool, edit: Option<usize>) -> Row {
     let value = edit.map_or(opt.wanted, pick);
@@ -30,26 +32,26 @@ pub(super) fn row(opt: &Opt, selected: bool, edit: Option<usize>) -> Row {
         spans: vec![
             span(
                 LABEL_AT,
-                opt.def.label,
+                super::description(opt).0,
                 if selected { Tone::Heading } else { Tone::Text },
             ),
-            span(21, opt.text(value), Tone::Value),
+            span(21, super::display_value(opt, value), Tone::Value),
             span(
                 WHEN_AT,
-                RESET,
+                reset_label(),
                 if value.is_some() {
                     Tone::Text
                 } else {
                     Tone::Dim
                 },
             ),
-            span(WHEN_AT + 10, "now", Tone::Now),
+            span(WHEN_AT + 10, super::tr("now", "立即"), Tone::Now),
         ],
     }
 }
 
 pub(super) struct Slider {
-    row: usize,
+    pub(super) row: usize,
     option: usize,
     held: bool,
     dragging: bool,
@@ -161,7 +163,7 @@ fn drag(s: &mut State, column: f32, down: bool) -> bool {
     };
     let o = slider.option;
     let (start, end) = (f32::from(START), f32::from(END));
-    let reset = (f32::from(WHEN_AT)..f32::from(WHEN_AT) + RESET.len() as f32).contains(&column);
+    let reset = (f32::from(WHEN_AT)..f32::from(WHEN_AT) + f32::from(overlay::text_columns(reset_label()))).contains(&column);
     if !slider.dragging && !reset && !(start..=end).contains(&column) {
         return false;
     }
@@ -233,7 +235,7 @@ mod tests {
             act_on(&mut s, RIGHT);
             assert_eq!(first_person_fov(), Some(92.0));
             act_on(&mut s, CONFIRM);
-            assert!(s.menu.note.as_deref().unwrap().contains("Could not save"));
+            assert!(s.menu.note.as_deref().unwrap().contains(super::super::tr("Could not save", "无法保存")));
             assert_eq!(s.opts[0].wanted, saved);
             assert_eq!(s.opts[0].running, saved);
             assert_eq!(first_person_fov(), Some(91.0));

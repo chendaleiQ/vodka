@@ -341,6 +341,7 @@ mod sampler {
 
     use super::super::{Band, CornerOutput, Panel, Place as OverlayPlace, Prepared, Row, Span, Tone, mark_shown, prepare_corner};
     use crate::hostmem::{Place, Pool};
+    use super::super::{simplified_chinese as zh, text_columns};
     use super::{BUSY, COPIED, Ordering, PRESENTS, Size, TOGGLES, toggles};
 
     /// The panel's width in characters. The graph has a bar for each three
@@ -588,14 +589,59 @@ mod sampler {
     /// A span that ends at the panel's right edge.
     fn right(text: impl Into<String>, tone: Tone) -> Span {
         let text = text.into();
-        span(COLUMNS.saturating_sub(text.chars().count() as u16), text, tone)
+        span(COLUMNS.saturating_sub(text_columns(&text)), text, tone)
+    }
+
+    fn chinese_label(label: &str) -> &str {
+        match label {
+            "Render" => "渲染",
+            "1% low" => "1% 低帧",
+            "0.1% low" => "0.1% 低帧",
+            "longest" => "最慢帧",
+            "busiest thread" => "最忙线程",
+            "RAM" => "内存",
+            "VRAM" => "显存",
+            "DXGI budget" => "DXGI 预算",
+            "shared" => "共享显存",
+            "pipelines" => "渲染管线",
+            "compiling" => "编译中",
+            "frame warp" => "帧变换",
+            "input age" => "输入延迟",
+            "warp gpu" => "变换耗时",
+            "heaps' free space" => "堆剩余空间",
+            "named by no pool" => "未归类",
+            "the smaller ones" => "其他小项",
+            _ => label,
+        }
+    }
+
+    fn pool_name(pool: Pool) -> &'static str {
+        if !zh() {
+            return pool.name();
+        }
+        match pool {
+            Pool::Streamed => "流式纹理",
+            Pool::Textures => "纹理对象",
+            Pool::Copies => "游戏内存副本",
+            Pool::FedHeap => "图形堆",
+            Pool::Geometry => "几何数据",
+            Pool::RayTracing => "光线追踪",
+            Pool::Bind => "绑定缓存与表",
+            Pool::FrameGen => "帧生成",
+            Pool::Sharpen => "锐化",
+            Pool::RayReconstruction => "光线重建",
+            Pool::Upload => "上传与暂存",
+            Pool::ReadBack => "回读",
+            Pool::Diagnostics => "诊断",
+            Pool::AliasPool => "共享别名池",
+        }
     }
 
     /// A row of a label at the left and its value at the right.
     fn line(label: &str, value: impl Into<String>, tone: Tone) -> Row {
         Row {
             band: Band::Plain,
-            spans: vec![span(0, label, Tone::Dim), right(value, tone)],
+            spans: vec![span(0, if zh() { chinese_label(label) } else { label }, Tone::Dim), right(value, tone)],
         }
     }
 
@@ -618,8 +664,13 @@ mod sampler {
             Some(target) => {
                 // Keep both figures within four columns, even on cards over 99 GB.
                 let precision = usize::from(used.max(target) < 99.95);
-                format!("used {used:.precision$}  target {target:.precision$} GB")
+                if zh() {
+                    format!("已用 {used:.precision$}  目标 {target:.precision$} GB")
+                } else {
+                    format!("used {used:.precision$}  target {target:.precision$} GB")
+                }
             }
+            None if zh() => format!("已用 {used:.1} GB"),
             None => format!("used {used:.1} GB"),
         };
         [line("VRAM", usage, tone), line("DXGI budget", format!("{:.1} GB", gb(budget)), Tone::Value)]
@@ -668,7 +719,7 @@ mod sampler {
         let unnamed_c = super::super::unnamed_rgb();
         let a = crate::hostmem::now();
         let mut parts: Vec<(&str, u64, [u8; 3])> =
-            a.largest(Place::Card).into_iter().map(|(p, bytes)| (p.name(), bytes, colour(p))).collect();
+            a.largest(Place::Card).into_iter().map(|(p, bytes)| (pool_name(p), bytes, colour(p))).collect();
         if a.free[Place::Card as usize] > 0 {
             parts.push(("heaps' free space", a.free[Place::Card as usize], free));
         }
@@ -696,7 +747,7 @@ mod sampler {
             // The remainder's name in the panel's dim tone: its colour is
             // dimmer, as its bar's place is.
             let tone = if c == unnamed_c { Tone::Dim } else { Tone::Rgb(c) };
-            let spans = vec![span(0, name, tone), right(size(bytes), Tone::Text)];
+            let spans = vec![span(0, if zh() { chinese_label(name) } else { name }, tone), right(size(bytes), Tone::Text)];
             rows.push(Row { band: Band::Plain, spans });
             rows.push(meter(vec![(share(bytes), c)], None, 2));
         }
@@ -791,13 +842,15 @@ mod sampler {
             // The card's last second, from the frame line.
             let [busy, copied] = [&BUSY, &COPIED].map(|v| f32::from_bits(v.load(Ordering::Relaxed)));
             if !busy.is_nan() {
-                rows.push(line("GPU", format!("{busy:.0}%  {copied:.0} MB/frame"), Tone::Value));
+                let unit = if zh() { "MB/帧" } else { "MB/frame" };
+                rows.push(line("GPU", format!("{busy:.0}%  {copied:.0} {unit}"), Tone::Value));
             }
             // The processors: this process's share of all of them, and the
             // whole PC's (near 100% the PC is the limit, not the card).
             if let Some((own, pc, busiest)) = super::cpu_percent() {
                 let tone = if pc >= 90.0 { Tone::Fixed } else { Tone::Value };
-                rows.push(line("CPU", format!("{own:.0}%  PC {pc:.0}%"), tone));
+                let system = if zh() { "整机" } else { "PC" };
+                rows.push(line("CPU", format!("{own:.0}%  {system} {pc:.0}%"), tone));
                 if let Some(busiest) = busiest {
                     let tone = if busiest >= 90.0 { Tone::Fixed } else { Tone::Value };
                     rows.push(line("busiest thread", format!("{busiest:.0}%"), tone));
@@ -833,7 +886,9 @@ mod sampler {
             let [made, loaded, making, waiting] = crate::pipeline::host_counts();
             rows.push(line("pipelines", format!("{}", made + loaded), Tone::Value));
             if waiting > 0 {
-                rows.push(line("compiling", format!("{making} now, {} queued", waiting.saturating_sub(making)), Tone::Fixed));
+                let queued = waiting.saturating_sub(making);
+                let status = if zh() { format!("{making} 进行中，{queued} 排队") } else { format!("{making} now, {queued} queued") };
+                rows.push(line("compiling", status, Tone::Fixed));
             }
             Panel { columns: COLUMNS, rows }
         }
@@ -843,21 +898,22 @@ mod sampler {
     fn framewarp_rows(fw: crate::framewarp::OverlayStats) -> Vec<(&'static str, String, Tone)> {
         let mut out = Vec::with_capacity(2);
         if fw.missing_dll {
-            out.push(("frame warp", "no latewarp DLL".into(), Tone::Fixed));
+            out.push(("frame warp", (if zh() { "缺少 latewarp DLL" } else { "no latewarp DLL" }).into(), Tone::Fixed));
             return out;
         }
         if !fw.trusted {
-            out.push(("frame warp", "calibrating".into(), Tone::Dim));
+            out.push(("frame warp", (if zh() { "正在校准" } else { "calibrating" }).into(), Tone::Dim));
             return out;
         }
         if fw.backend == 0 && fw.warped_frames == 0 {
-            out.push(("frame warp", "Reflex 2 ready".into(), Tone::Dim));
+            out.push(("frame warp", (if zh() { "Reflex 2 已就绪" } else { "Reflex 2 ready" }).into(), Tone::Dim));
             return out;
         }
         out.push(("frame warp", "Reflex 2".into(), Tone::Rgb(super::super::ok_rgb())));
         out.push(("input age", format!("{:.1} ms", fw.age_ms), Tone::Value));
         let gpu_ms = fw.gpu_us as f64 / 1000.0;
-        out.push(("warp gpu", format!("{gpu_ms:.2} ms  {:.1} deg", fw.warp_deg), Tone::Value));
+        let unit = if zh() { "度" } else { "deg" };
+        out.push(("warp gpu", format!("{gpu_ms:.2} ms  {:.1} {unit}", fw.warp_deg), Tone::Value));
         out
     }
 
@@ -865,6 +921,20 @@ mod sampler {
     mod tests {
         use super::*;
         use crate::framewarp::OverlayStats;
+
+        #[test]
+        fn chinese_performance_rows_allow_room_for_both_columns() {
+            for (key, value) in [
+                ("VRAM", "已用 10.0  目标 12.0 GB"),
+                ("0.1% low", "120 fps   8.3 ms"),
+                ("frame warp", "缺少 latewarp DLL"),
+                ("compiling", "16 进行中，1024 排队"),
+            ] {
+                let label = chinese_label(key);
+                assert_ne!(key, label);
+                assert!(text_columns(label) < right(value, Tone::Value).column);
+            }
+        }
 
         #[test]
         fn vram_rows_distinguish_target_from_dxgi_budget() {

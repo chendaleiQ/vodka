@@ -1,6 +1,8 @@
-//! Archivo coverage masks baked from the launcher's web fonts by bake_font.py.
-//! SIL Open Font License 1.1, see launcher/src/fonts/OFL.txt. Cache only the
-//! glyph sizes we actually use, including the fractional DPI steps of F9.
+//! Use the launcher's Windows UI fonts. The VODKA wordmark and offline
+//! fallbacks use the bundled Archivo and Noto Sans SC coverage masks.
+#[cfg(windows)]
+#[path = "native_font.rs"]
+mod native_font;
 use super::Picture;
 use std::sync::OnceLock;
 
@@ -8,24 +10,65 @@ const ATLAS: &[u8] = include_bytes!("archivo.bin");
 const ASCII: usize = 95;
 const LOGO: usize = 2 * ASCII;
 const COUNT: usize = LOGO + 1;
+const CHINESE: &[u8] = include_bytes!("chinese.bin");
+const CJK_COUNT: usize = CHINESE.len() / (4 + 36 * 36);
 const MAX_SIZE: usize = 144; // 36px display face at the maximum HUD scale.
 
 struct Glyph {
     advance: f32,
     width: usize,
     mask: Vec<u8>,
+    left: i32,
+    top: i32,
 }
 
-fn glyph(index: usize, size: usize) -> &'static Glyph {
+fn chinese_index(ch: char) -> Option<usize> {
+    static CODES: OnceLock<Vec<u32>> = OnceLock::new();
+    let codes = CODES.get_or_init(|| {
+        CHINESE[..CJK_COUNT * 4]
+            .chunks_exact(4)
+            .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
+            .collect()
+    });
+    codes.binary_search(&(ch as u32)).ok()
+}
+
+fn glyph(ch: char, face: Face, size: usize) -> &'static Glyph {
     static SIZES: [OnceLock<Vec<OnceLock<Glyph>>>; MAX_SIZE + 1] =
         [const { OnceLock::new() }; MAX_SIZE + 1];
     let size = size.clamp(1, MAX_SIZE);
-    let cache = SIZES[size].get_or_init(|| (0..COUNT).map(|_| OnceLock::new()).collect());
+    let bold = matches!(face, Face::Bold);
+    let (ch, index) = if matches!(face, Face::Logo) {
+        (ch, LOGO)
+    } else if let Some(i) = (!ch.is_ascii()).then(|| chinese_index(ch)).flatten() {
+        (ch, COUNT + i + usize::from(bold) * CJK_COUNT)
+    } else {
+        let ch = if (' '..='~').contains(&ch) { ch } else { '?' };
+        (ch, ch as usize - 32 + usize::from(bold) * ASCII)
+    };
+    let cache = SIZES[size].get_or_init(|| {
+        (0..COUNT + 2 * CJK_COUNT)
+            .map(|_| OnceLock::new())
+            .collect()
+    });
     cache[index].get_or_init(|| {
-        let record = &ATLAS[index * 6..];
-        let offset = u32::from_le_bytes(record[..4].try_into().unwrap()) as usize;
-        let advance = f32::from(u16::from_le_bytes([record[4], record[5]])) / 16.0;
-        let source = &ATLAS[COUNT * 6 + offset..];
+        #[cfg(windows)]
+        if index != LOGO
+            && let Some(rendered) = native_font::render(ch, size, bold)
+        {
+            return rendered;
+        }
+        #[cfg(not(windows))]
+        let _ = ch;
+        let (source, advance) = if index >= COUNT {
+            let offset = (index - COUNT) % CJK_COUNT * 36 * 36;
+            (&CHINESE[CJK_COUNT * 4 + offset..], 32.0)
+        } else {
+            let record = &ATLAS[index * 6..];
+            let offset = u32::from_le_bytes(record[..4].try_into().unwrap()) as usize;
+            let advance = f32::from(u16::from_le_bytes([record[4], record[5]])) / 16.0;
+            (&ATLAS[COUNT * 6 + offset..], advance)
+        };
         let stride = advance.ceil() as usize + 4;
         let scale = size as f32 / 32.0;
         let width = (stride as f32 * scale).ceil() as usize;
@@ -51,6 +94,8 @@ fn glyph(index: usize, size: usize) -> &'static Glyph {
             advance: advance * scale,
             width,
             mask,
+            left: -(size as f32 / 16.0).round() as i32,
+            top: -(height as i32 / 2),
         }
     })
 }
@@ -80,18 +125,7 @@ impl Font {
             } else {
                 usize::MAX
             })
-            .map(move |c| {
-                let c = if (' '..='~').contains(&c) { c } else { '?' };
-                let i = c as usize - 32;
-                glyph(
-                    match self.0 {
-                        Face::Body => i,
-                        Face::Bold => i + ASCII,
-                        Face::Logo => LOGO,
-                    },
-                    self.1 as usize,
-                )
-            })
+            .map(move |c| glyph(c, self.0, self.1 as usize))
     }
 
     pub(super) fn width(self, text: &str) -> u32 {
@@ -127,8 +161,8 @@ impl Font {
             (total.round() as u32 <= end.saturating_sub(left)).then_some(g)
         });
         for g in letters.chain(self.letters(if clipped { "..." } else { "" })) {
-            let x = (pen - self.1 as f32 / 16.0).round() as i32;
-            let y = mid as i32 - (g.mask.len() / g.width / 2) as i32;
+            let x = pen.round() as i32 + g.left;
+            let y = mid as i32 + g.top;
             for (j, row) in g.mask.chunks_exact(g.width).enumerate() {
                 let py = (y + j as i32) as u32;
                 if py >= pic.height {
@@ -149,5 +183,32 @@ impl Font {
             }
             pen += g.advance;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chinese_labels_have_distinct_ink_and_stable_metrics() {
+        for ch in "设置画面性能".chars() {
+            assert!(chinese_index(ch).is_some());
+            let g = glyph(ch, Face::Body, 16);
+            assert_ne!(g.mask, glyph('?', Face::Body, 16).mask);
+            assert!(g.mask.iter().any(|&a| a != 0));
+            assert!((12.0..=20.0).contains(&g.advance));
+        }
+        assert_ne!(
+            glyph('设', Face::Body, 16).mask,
+            glyph('置', Face::Body, 16).mask
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_ui_font_produces_visible_grayscale_ink() {
+        let g = native_font::render('A', 16, false).unwrap();
+        assert!(g.mask.iter().any(|&a| a > 0 && a < 255));
     }
 }

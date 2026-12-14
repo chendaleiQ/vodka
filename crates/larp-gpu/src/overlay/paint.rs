@@ -76,7 +76,10 @@ pub(super) fn raster(panel: &Panel, look: Look) -> Picture {
                     let r = edge(tab.column + 9);
                     let active = tab.tone == Tone::Value;
                     if active {
-                        pic.rect([l, t + px(10), r, b - px(10)], px(8), p.surface_hover);
+                        // Same text-width underline as the launcher's settings tabs.
+                        let mark = label.width(&tab.text).min(r - l);
+                        let start = l + (r - l - mark) / 2;
+                        pic.rect([start, b - px(5), start + mark, b - px(2)], one, p.accent);
                     }
                     label.draw(
                         &mut pic,
@@ -201,7 +204,7 @@ pub(super) fn raster(panel: &Panel, look: Look) -> Picture {
                         );
                         let (a, z) = (
                             edge(reset.column),
-                            edge(reset.column + reset.text.len() as u16),
+                            edge(reset.column + super::text_columns(&reset.text)),
                         );
                         pic.rect([a, t + px(3), z, b - px(3)], px(6), p.surface_hover);
                         small.draw(

@@ -23,6 +23,34 @@ pub mod perf;
 use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
+/// The launcher passes its resolved UI language when starting a game. Keep
+/// this independent of the game's own language and the shader cache key.
+pub fn simplified_chinese() -> bool {
+    static ZH: OnceLock<bool> = OnceLock::new();
+    *ZH.get_or_init(|| std::env::var("VODKA_OVERLAY_LANGUAGE").is_ok_and(|tag| is_simplified(&tag)))
+}
+
+fn is_simplified(tag: &str) -> bool {
+    let mut parts = tag.split(['-', '_']);
+    if !parts.next().is_some_and(|part| part.eq_ignore_ascii_case("zh")) {
+        return false;
+    }
+    // Explicit script takes precedence over region, like Intl.Locale.
+    let mut hans = true;
+    for part in parts {
+        if part.eq_ignore_ascii_case("Hans") { return true; }
+        if part.eq_ignore_ascii_case("Hant") { return false; }
+        if ["TW", "HK", "MO"].iter().any(|r| part.eq_ignore_ascii_case(r)) { hans = false; }
+    }
+    hans
+}
+
+/// Logical grid columns, also used for hit testing. Never use UTF-8 byte
+/// lengths to lay out Chinese labels or size the F10 reset button.
+pub fn text_columns(text: &str) -> u16 {
+    text.chars().fold(0u16, |n, ch| n.saturating_add(if ch.is_ascii() { 1 } else { 2 }))
+}
+
 /// The colour of a span of text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tone {
@@ -949,6 +977,18 @@ mod copy {
 
 #[cfg(test)]
 mod theme_tests {
+    #[test]
+    fn chinese_locale_and_grid_measurement() {
+        for tag in ["zh", "zh-CN", "zh_SG", "zh-Hans", "zh-Hans-HK"] {
+            assert!(super::is_simplified(tag));
+        }
+        for tag in ["en-US", "zh-TW", "zh-Hant", "zh-HK", "zh-Hant-CN", "zho", ""] {
+            assert!(!super::is_simplified(tag));
+        }
+        assert_eq!(super::text_columns("[重置]"), 6);
+        assert_eq!(super::text_columns("F10 设置"), 8);
+    }
+
     use super::*;
 
     #[test]
@@ -958,10 +998,16 @@ mod theme_tests {
         let blank = raster(&panel, look);
         panel.rows[0].spans.push(Span { column: 2, text: "H".into(), tone: Tone::Text });
         let image = raster(&panel, look);
-        let x = look.px(look.margin + 2 * CELL_W) + 5;
-        assert!((0..image.height).any(|y| {
-            let i = (y * image.width + x) as usize;
-            image.pixels[i] != blank.pixels[i]
+        // Hinting varies by system font. Test the right stem at this
+        // glyph's actual width, including fractional DPI rounding.
+        let origin = look.px(look.margin + 2 * CELL_W);
+        let advance = font::Font(font::Face::Body, look.px(16)).width("H");
+        assert!(advance >= 5);
+        assert!((origin + advance - 2..=origin + advance).any(|x| {
+            (0..image.height).any(|y| {
+                let i = (y * image.width + x) as usize;
+                image.pixels[i] != blank.pixels[i]
+            })
         }));
     }
 

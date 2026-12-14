@@ -2063,6 +2063,8 @@ fn progress() {
 fn progress_panel(made: u64, of: u64, pressure: Option<Pressure>) -> crate::overlay::Panel {
     use crate::overlay::{Band, Panel, Row, Span, Tone};
     const COLUMNS: u16 = 40;
+    let zh = crate::overlay::simplified_chinese();
+    let title = if zh { "正在编译渲染管线" } else { "Compiling pipelines" };
     let count = format!("{made} / {of}");
     let filled = if of == 0 { u16::MAX } else { (made * u64::from(u16::MAX) / of) as u16 };
     let mut panel = Panel {
@@ -2071,7 +2073,7 @@ fn progress_panel(made: u64, of: u64, pressure: Option<Pressure>) -> crate::over
             Row {
                 band: Band::Progress,
                 spans: vec![
-                    Span { column: 0, text: "Compiling pipelines".into(), tone: Tone::Text },
+                    Span { column: 0, text: title.into(), tone: Tone::Text },
                     Span { column: COLUMNS - count.len() as u16, text: count, tone: Tone::Value },
                 ],
             },
@@ -2082,16 +2084,22 @@ fn progress_panel(made: u64, of: u64, pressure: Option<Pressure>) -> crate::over
         ],
     };
     if let Some(Pressure { resource, slots }) = pressure {
-        let resource = match resource {
-            super::MemoryLimit::Commit => "Windows commit",
-            super::MemoryLimit::Ram => "available RAM",
+        let resource = match (resource, zh) {
+            (super::MemoryLimit::Commit, true) => "可提交内存",
+            (super::MemoryLimit::Ram, true) => "可用内存",
+            (super::MemoryLimit::Commit, false) => "Windows commit",
+            (super::MemoryLimit::Ram, false) => "available RAM",
         };
         let workers = if slots == 1 { "worker" } else { "workers" };
         panel.rows.push(Row {
             band: Band::Plain,
             spans: vec![Span {
                 column: 0,
-                text: format!("Low {resource} - up to {slots} {workers}"),
+                text: if zh {
+                    format!("{resource}不足，最多使用 {slots} 个线程")
+                } else {
+                    format!("Low {resource} - up to {slots} {workers}")
+                },
                 tone: Tone::Later,
             }],
         });

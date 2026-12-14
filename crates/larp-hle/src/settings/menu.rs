@@ -1,11 +1,12 @@
 //! The settings menu over the game: toggled with F10, driven by a pad's
 //! d-pad or left stick, A and B and the shoulders, or by the keyboard's
-//! arrows, Enter, Escape, Tab and the page keys (`crate::modules::gameinput`
+//! arrows, Enter, Escape, Backspace, Tab and the page keys (`crate::modules::gameinput`
 //! gives the buttons held at each of its polls). The menu takes the input
 //! while open and through release of the closing press. Other held inputs
 //! can delay handoff only briefly. Drawn by `larp_gpu::overlay`.
 
 mod fov;
+mod zh;
 
 use std::time::{Duration, Instant};
 
@@ -15,7 +16,35 @@ use larp_gpu::overlay::{self, Band, Panel, Row, Span, Tone};
 use crate::modules::gameinput::mnk;
 use crate::vehicle::AutoCenterMode;
 
-use super::{Pick, QUEUED, State, file, save_choice, state};
+use super::{Opt, Pick, QUEUED, State, file, save_choice, state};
+
+fn tr<'a>(en: &'a str, zh: &'a str) -> &'a str {
+    if overlay::simplified_chinese() { zh } else { en }
+}
+
+fn description(opt: &Opt) -> (&'static str, &'static str) {
+    if overlay::simplified_chinese() && let Some(copy) = zh::setting(opt.def.key) {
+        return copy;
+    }
+    (opt.def.label, opt.def.about)
+}
+
+fn display_value(opt: &Opt, value: Pick) -> String {
+    if !overlay::simplified_chinese() {
+        return opt.text(value);
+    }
+    match (opt.def.target, value) {
+        (Target::FirstPersonFov, None) => "游戏默认".into(),
+        (Target::FirstPersonFov, Some(i)) => format!("{} 度", opt.def.choices[i].text),
+        (Target::Upscaler, Some(i)) if opt.def.choices[i].text == "off" => "游戏默认 (TAAU)".into(),
+        (_, Some(i)) => zh::choice(opt.def.choices[i].text).to_owned(),
+        (target, None) => match (target.layer_default(), opt.title) {
+            (Some(default), _) => format!("默认（{}）", zh::choice(default)),
+            (None, Some(v)) => format!("游戏原值（{}）", zh::choice(&opt.number(v))),
+            (None, None) => "游戏原值".into(),
+        },
+    }
+}
 
 /// The menu's actions, as bits of what is held.
 pub const UP: u32 = 1;
@@ -34,7 +63,10 @@ pub const FIRST_PERSON: u32 = 0x200;
 pub(crate) const PAD_BACK: u32 = 0x400;
 pub(crate) const BACK_PADS: usize = 5;
 pub(crate) const SCRIPT_BACK: u32 = PAD_BACK << BACK_PADS;
-const BACK_SOURCES: u32 = BACK | SCRIPT_BACK | (((1 << BACK_PADS) - 1) * PAD_BACK);
+// Track Backspace independently so it remains bindable during key capture
+// and cannot extend a different Back press after the menu closes.
+const BACKSPACE: u32 = SCRIPT_BACK << 1;
+const BACK_SOURCES: u32 = BACK | BACKSPACE | SCRIPT_BACK | (((1 << BACK_PADS) - 1) * PAD_BACK);
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct BackPads {
@@ -234,6 +266,7 @@ fn poll_with_pad_ids(s: &mut State, held: u32, anything: bool, raw_vks: &[u8], i
 }
 
 fn poll(s: &mut State, held: u32, anything: bool, raw_vks: &[u8]) -> bool {
+    let held = if raw_vks.contains(&0x08) { held | BACKSPACE } else { held };
     // Switching between Escape and B without releasing both is still one
     // Back action, but a different button must not prolong the closing press.
     let escape_pressed = held & BACK != 0 && s.menu.held & BACK == 0;
@@ -283,25 +316,33 @@ fn poll(s: &mut State, held: u32, anything: bool, raw_vks: &[u8]) -> bool {
             s.menu.rebind = None;
             s.menu.repeat = None;
             if vk == 0x1B /* Esc */ {
-                s.menu.note = Some("Rebind cancelled.".to_owned());
-            } else if vk == 0x2E /* Delete */ {
-                s.menu.note = Some(match mnk::set_binding(meta.key, None) {
-                    Ok(path) => format!(
-                        "Cleared {} (saved {}).",
-                        meta.label,
-                        path.file_name().and_then(|n| n.to_str()).unwrap_or("bindings.ini")
-                    ),
-                    Err(e) => format!("Cleared {}, could not save ({e}).", meta.label),
-                });
+                s.menu.note = Some(tr("Rebind cancelled.", "已取消改键。").to_owned());
             } else {
-                let name = mnk::vk_name(vk);
-                s.menu.note = Some(match mnk::set_binding(meta.key, Some(vk)) {
-                    Ok(path) => format!(
-                        "Bound {} -> {name} ({}).",
-                        meta.label,
-                        path.file_name().and_then(|n| n.to_str()).unwrap_or("bindings.ini")
-                    ),
-                    Err(e) => format!("Could not bind {} -> {name} ({e}).", meta.label),
+                let key = (vk != 0x2E /* Delete */).then(|| mnk::vk_name(vk));
+                let result = mnk::set_binding(meta.key, key.as_ref().map(|_| vk));
+                let label = if overlay::simplified_chinese() {
+                    zh::binding(meta.key).map_or(meta.label, |copy| copy.0)
+                } else {
+                    meta.label
+                };
+                s.menu.note = Some(match result {
+                    Ok(path) => {
+                        let file = path.file_name().and_then(|n| n.to_str()).unwrap_or("bindings.ini");
+                        match key {
+                            Some(name) if overlay::simplified_chinese() => format!("{label} 已绑定到{}（{file}）", zh::keys(&name)),
+                            Some(name) => format!("Bound {label} -> {name} ({file})."),
+                            None if overlay::simplified_chinese() => format!("已清除{label}的绑定（{file}）"),
+                            None => format!("Cleared {label} (saved {file})."),
+                        }
+                    }
+                    Err(e) if overlay::simplified_chinese() => {
+                        let action = if key.is_some() { "绑定" } else { "清除绑定" };
+                        format!("{label}{action}失败（{}）", zh::binding_error(&e))
+                    }
+                    Err(e) => match key {
+                        Some(name) => format!("Could not bind {label} -> {name} ({e})."),
+                        None => format!("Cleared {label}, could not save ({e})."),
+                    },
                 });
             }
             show(s);
@@ -334,6 +375,12 @@ fn poll(s: &mut State, held: u32, anything: bool, raw_vks: &[u8]) -> bool {
     let now = Instant::now();
     let mut act = pressed;
     match s.menu.repeat {
+        // A held direction must not swallow a confirmation or immediately
+        // reopen a preview after the user cancels it.
+        _ if pressed & (BACK | CONFIRM | PREV_PAGE | NEXT_PAGE) != 0 => {
+            act &= !DIRECTIONS;
+            s.menu.repeat = None;
+        }
         _ if pressed & DIRECTIONS != 0 => {
             let d = pressed & DIRECTIONS;
             s.menu.repeat = Some((d & d.wrapping_neg(), now + REPEAT_AFTER));
@@ -456,81 +503,43 @@ fn control_choice_text(row: ControlRow, idx: usize) -> String {
 }
 
 fn apply_control_choice(s: &mut State, row: ControlRow, idx: usize) {
-    let file_label = |p: &std::path::Path| {
-        p.file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("bindings.ini")
-            .to_owned()
-    };
-    let res = match row {
-        ControlRow::AimSensitivity => {
-            let v = AIM_SENS_STEPS[idx.min(AIM_SENS_STEPS.len() - 1)];
-            mnk::set_aim_sensitivity(v).map(|p| format!("AimSensitivity -> {v:.4} ({})", file_label(&p)))
-        }
-        ControlRow::StickSensitivity => {
-            let v = STICK_SENS_STEPS[idx.min(STICK_SENS_STEPS.len() - 1)];
-            mnk::set_stick_sensitivity(v).map(|p| format!("Sensitivity -> {v:.3} ({})", file_label(&p)))
-        }
-        ControlRow::InvertY => {
-            let on = idx != 0;
-            mnk::set_invert_y(on).map(|p| {
-                format!("InvertY -> {} ({})", if on { "on" } else { "off" }, file_label(&p))
-            })
-        }
-        ControlRow::SprintMode => {
-            let mode = mnk::SprintMode::ALL.get(idx).copied().unwrap_or_default();
-            mnk::set_sprint_mode(mode)
-                .map(|p| format!("SprintMode -> {} ({})", mode.as_str(), file_label(&p)))
-        }
-        ControlRow::KeyboardDriving => {
-            let on = idx != 0;
-            mnk::set_keyboard_driving(on).map(|p| {
-                format!("KeyboardDriving -> {} ({})", if on { "on" } else { "off" }, file_label(&p))
-            })
-        }
-        ControlRow::VehicleAutoCenter => {
-            let mode = match idx {
-                0 => AutoCenterMode::Off,
-                1 => AutoCenterMode::Auto,
-                _ => AutoCenterMode::On,
-            };
-            mnk::set_vehicle_auto_center_mode(mode)
-                .map(|p| format!("VehicleAutoCenter -> {} ({})", mode.as_str(), file_label(&p)))
-        }
-        ControlRow::NativeActions => {
-            let on = idx != 0;
-            mnk::set_native_actions_enabled(on).map(|p| {
-                format!("NativeActions -> {} ({})", if on { "on" } else { "off" }, file_label(&p))
-            })
-        }
-        ControlRow::WheelWeaponSwitch => {
-            let on = idx != 0;
-            mnk::set_wheel_weapon_switch_enabled(on).map(|p| {
-                format!(
-                    "WheelWeaponSwitch -> {} ({})",
-                    if on { "on" } else { "off" },
-                    file_label(&p)
-                )
-            })
-        }
-        ControlRow::AutoPadLayout => {
-            let on = idx != 0;
-            mnk::set_auto_pad_layout(on).map(|p| {
-                format!("AutoPadLayout -> {} ({})", if on { "on" } else { "off" }, file_label(&p))
-            })
-        }
-        ControlRow::PromptStyle => {
-            let mode = mnk::PromptMode::ALL.get(idx).copied().unwrap_or_default();
-            mnk::set_prompt_mode(mode).map(|p| {
-                format!("Prompts -> {} (next start, {})", mode.as_str(), file_label(&p))
-            })
-        }
+    let result = match row {
+        ControlRow::AimSensitivity => mnk::set_aim_sensitivity(AIM_SENS_STEPS[idx.min(AIM_SENS_STEPS.len() - 1)]),
+        ControlRow::StickSensitivity => mnk::set_stick_sensitivity(STICK_SENS_STEPS[idx.min(STICK_SENS_STEPS.len() - 1)]),
+        ControlRow::InvertY => mnk::set_invert_y(idx != 0),
+        ControlRow::SprintMode => mnk::set_sprint_mode(mnk::SprintMode::ALL.get(idx).copied().unwrap_or_default()),
+        ControlRow::KeyboardDriving => mnk::set_keyboard_driving(idx != 0),
+        ControlRow::VehicleAutoCenter => mnk::set_vehicle_auto_center_mode(match idx {
+            0 => AutoCenterMode::Off,
+            1 => AutoCenterMode::Auto,
+            _ => AutoCenterMode::On,
+        }),
+        ControlRow::NativeActions => mnk::set_native_actions_enabled(idx != 0),
+        ControlRow::WheelWeaponSwitch => mnk::set_wheel_weapon_switch_enabled(idx != 0),
+        ControlRow::AutoPadLayout => mnk::set_auto_pad_layout(idx != 0),
+        ControlRow::PromptStyle => mnk::set_prompt_mode(mnk::PromptMode::ALL.get(idx).copied().unwrap_or_default()),
         ControlRow::Bind(_) | ControlRow::ResetDefaults => return,
     };
-    s.menu.note = Some(match res {
-        Ok(msg) => msg,
+    s.menu.note = Some(match result {
+        Ok(path) => {
+            let file = path.file_name().and_then(|n| n.to_str()).unwrap_or("bindings.ini");
+            let (label, _, when, _) = control_row_view(row);
+            let value = control_choice_text(row, idx);
+            if overlay::simplified_chinese() {
+                let next = if when == "next start" { "下次启动生效，" } else { "" };
+                format!("{label}已设为{}（{next}{file}）", zh::choice(&value))
+            } else {
+                let next = if when == "next start" { "next start, " } else { "" };
+                format!("{label} -> {value} ({next}{file})")
+            }
+        }
+        Err(e) if overlay::simplified_chinese() => format!("无法保存 bindings.ini（{}）", zh::binding_error(&e)),
         Err(e) => format!("Could not save bindings.ini ({e})."),
     });
+}
+
+fn inactive_note() -> String {
+    tr("Mouse & Keyboard inactive (check Enabled=1 or bindings.ini syntax).", "键鼠未启用，请检查 Enabled=1 和 bindings.ini 格式。").to_owned()
 }
 
 fn act_on_controls(s: &mut State, act: u32) {
@@ -539,11 +548,18 @@ fn act_on_controls(s: &mut State, act: u32) {
     let Some(&row) = list.get(at) else { return };
     s.menu.note = None;
 
+    if s.menu.edit.is_none() && act & (LEFT | RIGHT) != 0 && control_choice_count(row) > 0 {
+        if !mnk::enabled() {
+            s.menu.note = Some(inactive_note());
+            return;
+        }
+        s.menu.edit = Some(control_current_idx(row));
+    }
     if let Some(e) = s.menu.edit {
         let n = control_choice_count(row).max(1);
-        if act & (UP | LEFT) != 0 {
+        if act & LEFT != 0 {
             s.menu.edit = Some((e + n - 1) % n);
-        } else if act & (DOWN | RIGHT) != 0 {
+        } else if act & RIGHT != 0 {
             s.menu.edit = Some((e + 1) % n);
         } else if act & CONFIRM != 0 {
             s.menu.edit = None;
@@ -558,13 +574,13 @@ fn act_on_controls(s: &mut State, act: u32) {
         s.menu.cursor[CONTROLS_PAGE] = (at + list.len() - 1) % list.len();
     } else if act & DOWN != 0 {
         s.menu.cursor[CONTROLS_PAGE] = (at + 1) % list.len();
-    } else if act & (LEFT | PREV_PAGE) != 0 {
+    } else if act & PREV_PAGE != 0 {
         s.menu.page = (s.menu.page + PAGE_COUNT - 1) % PAGE_COUNT;
-    } else if act & (RIGHT | NEXT_PAGE) != 0 {
+    } else if act & NEXT_PAGE != 0 {
         s.menu.page = (s.menu.page + 1) % PAGE_COUNT;
     } else if act & CONFIRM != 0 {
         if !mnk::enabled() {
-            s.menu.note = Some("Mouse & Keyboard inactive (check Enabled=1 or bindings.ini syntax).".to_owned());
+            s.menu.note = Some(inactive_note());
             return;
         }
         match row {
@@ -574,6 +590,11 @@ fn act_on_controls(s: &mut State, act: u32) {
             }
             ControlRow::ResetDefaults => {
                 s.menu.note = Some(match mnk::reset_defaults() {
+                    Ok(p) if overlay::simplified_chinese() => format!(
+                        "已恢复默认操作设置（{}）",
+                        p.file_name().and_then(|n| n.to_str()).unwrap_or("bindings.ini")
+                    ),
+                    Err(e) if overlay::simplified_chinese() => format!("无法重置 bindings.ini（{}）", zh::binding_error(&e)),
                     Ok(p) => format!(
                         "Reset controls to defaults ({}).",
                         p.file_name().and_then(|n| n.to_str()).unwrap_or("bindings.ini")
@@ -600,6 +621,17 @@ fn act_on_controls(s: &mut State, act: u32) {
 
 fn act_on(s: &mut State, act: u32) {
     let page = s.menu.page;
+    // Leave an unconfirmed preview when navigating. The slider retains its
+    // own up/down shortcuts (including Down to reset) while editing.
+    if s.menu.edit.is_some() && act & (UP | DOWN | PREV_PAGE | NEXT_PAGE) != 0 {
+        let slider_edit = page != CONTROLS_PAGE
+            && s.menu.slider.as_ref().is_some_and(|slider| slider.row == s.menu.cursor[page]);
+        if !slider_edit {
+            s.menu.edit = None;
+        } else if act & (PREV_PAGE | NEXT_PAGE) != 0 {
+            fov::cancel(s);
+        }
+    }
     if page == CONTROLS_PAGE {
         act_on_controls(s, act);
         return;
@@ -608,6 +640,28 @@ fn act_on(s: &mut State, act: u32) {
     let at = s.menu.cursor[page].min(list.len().saturating_sub(1));
     let Some(&o) = list.get(at) else { return };
     s.menu.note = None;
+    if s.menu.edit.is_none() && act & (LEFT | RIGHT | CONFIRM) != 0 {
+        let opt = &s.opts[o];
+        if let Some(var) = opt.def.env.filter(|_| opt.env.is_some()) {
+            s.menu.note = Some(if overlay::simplified_chinese() {
+                format!("由环境变量 {var} 锁定，无法在此更改。")
+            } else {
+                format!("Fixed by {var} in the environment: not changed here.")
+            });
+            return;
+        }
+        // A saved Native may have come from a different profile. Open on
+        // the effective choice without overwriting the file.
+        let current = index(opt.wanted);
+        s.menu.edit = Some(if hidden(opt.def, current) {
+            index(opt.def.choices.iter().position(|c| c.text == "quality"))
+        } else {
+            current
+        });
+        if act & (LEFT | RIGHT) == 0 {
+            return;
+        }
+    }
     if let Some(e) = s.menu.edit {
         let def = s.opts[o].def;
         if def.target == Target::FirstPersonFov {
@@ -615,9 +669,9 @@ fn act_on(s: &mut State, act: u32) {
             return;
         }
         let n = def.choices.len() + 1;
-        if act & (UP | LEFT) != 0 {
+        if act & LEFT != 0 {
             s.menu.edit = Some(step_choice(def, e, n - 1, n));
-        } else if act & (DOWN | RIGHT) != 0 {
+        } else if act & RIGHT != 0 {
             s.menu.edit = Some(step_choice(def, e, 1, n));
         } else if act & CONFIRM != 0 {
             s.menu.edit = None;
@@ -633,29 +687,10 @@ fn act_on(s: &mut State, act: u32) {
         s.menu.cursor[page] = (at + list.len() - 1) % list.len();
     } else if act & DOWN != 0 {
         s.menu.cursor[page] = (at + 1) % list.len();
-    } else if act & (LEFT | PREV_PAGE) != 0 {
+    } else if act & PREV_PAGE != 0 {
         s.menu.page = (page + PAGE_COUNT - 1) % PAGE_COUNT;
-    } else if act & (RIGHT | NEXT_PAGE) != 0 {
+    } else if act & NEXT_PAGE != 0 {
         s.menu.page = (page + 1) % PAGE_COUNT;
-    } else if act & CONFIRM != 0 {
-        match s.opts[o].def.env.filter(|_| s.opts[o].env.is_some()) {
-            Some(var) => {
-                s.menu.note = Some(format!(
-                    "Fixed by {var} in the environment: not changed here."
-                ))
-            }
-            None => {
-                let opt = &s.opts[o];
-                let current = index(opt.wanted);
-                // A saved Native may have come from a different profile.
-                // Open on the effective choice without overwriting the file.
-                s.menu.edit = Some(if hidden(opt.def, current) {
-                    index(opt.def.choices.iter().position(|c| c.text == "quality"))
-                } else {
-                    current
-                });
-            }
-        }
     } else if act & BACK != 0 {
         close(s);
         return;
@@ -685,7 +720,7 @@ fn change(s: &mut State, o: usize, to: Pick) {
         if def.target == Target::FirstPersonFov {
             super::ours(def.target, opt.written());
         }
-        s.menu.note = Some("Could not save settings.ini. Check file access and try again.".into());
+        s.menu.note = Some(tr("Could not save settings.ini. Check file access and try again.", "无法保存 settings.ini，请检查文件访问权限后重试。").into());
         tracing::warn!(path = %s.path.display(), %e, "settings: menu choice not saved");
         return;
     }
@@ -713,20 +748,72 @@ fn change(s: &mut State, o: usize, to: Pick) {
     );
 }
 
-fn wrap(text: &str, width: usize) -> Vec<String> {
-    let mut lines = vec![String::new()];
-    for word in text.split_whitespace() {
-        let line = lines.last_mut().expect("one line at least");
-        if !line.is_empty() && line.len() + 1 + word.len() > width {
-            lines.push(word.to_owned());
-        } else {
-            if !line.is_empty() {
-                line.push(' ');
+/// Keep Latin words together and allow breaks between Chinese characters.
+/// Leave closing punctuation on the same line as the preceding character.
+fn wrap(mut text: &str, width: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    text = text.trim();
+    while !text.is_empty() {
+        let (mut used, mut last_break) = (0, 0);
+        let mut end = text.len();
+        let mut previous = ' ';
+        for (i, ch) in text.char_indices() {
+            if (ch.is_whitespace() || !ch.is_ascii() || !previous.is_ascii())
+                && !"，。！？、）」".contains(ch) && !"（「".contains(previous)
+            {
+                last_break = i;
             }
-            line.push_str(word);
+            used += if ch.is_ascii() { 1 } else { 2 };
+            if used > width && i > 0 {
+                end = if last_break > 0 { last_break } else { i };
+                break;
+            }
+            previous = ch;
         }
+        lines.push(text[..end].trim_end().to_owned());
+        text = text[end..].trim_start();
     }
     lines
+}
+
+fn status_line(text: String, keep_tail: bool) -> String {
+    let width = COLUMNS - 2;
+    if overlay::text_columns(&text) <= width {
+        return text;
+    }
+    if keep_tail {
+        let mut used = 3;
+        for (i, ch) in text.char_indices().rev() {
+            used += if ch.is_ascii() { 1 } else { 2 };
+            if used > width {
+                return format!("...{}", &text[i + ch.len_utf8()..]);
+            }
+        }
+    }
+    let mut used = 3;
+    for (i, ch) in text.char_indices() {
+        used += if ch.is_ascii() { 1 } else { 2 };
+        if used > width {
+            return format!("{}...", &text[..i]);
+        }
+    }
+    text
+}
+
+fn effect_text(when: When) -> String {
+    if !overlay::simplified_chinese() {
+        return file::when(when);
+    }
+    match when {
+        When::Now => "立即生效。".into(),
+        When::Reset => "立即生效，游戏会重新创建渲染资源。".into(),
+        When::Start(why) => format!("下次启动生效（{}）。", zh::reason(why)),
+    }
+}
+
+fn live_status(target: Target) -> String {
+    let status = super::ours_status(target);
+    if overlay::simplified_chinese() { zh::status(&status) } else { status }
 }
 
 fn span(column: u16, text: impl Into<String>, tone: Tone) -> Span {
@@ -750,12 +837,30 @@ fn when_text(when: When) -> (&'static str, Tone) {
 }
 
 fn title_bar(page: usize) -> Row {
-    let mut title = vec![span(1, "Settings", Tone::Heading)];
-    for (i, name) in ["Picture", "Untested", "Controls"].iter().enumerate() {
+    let mut title = vec![span(1, tr("Settings", "设置"), Tone::Heading)];
+    let pages = if overlay::simplified_chinese() {
+        ["画面", "未验证", "操作设置"]
+    } else {
+        ["Picture", "Untested", "Controls"]
+    };
+    for (i, name) in pages.iter().enumerate() {
         let tone = if i == page { Tone::Value } else { Tone::Dim };
         title.push(span(46 + i as u16 * 10, *name, tone));
     }
     row(Band::Title, title)
+}
+
+fn timing(when: &'static str) -> &'static str {
+    if !overlay::simplified_chinese() {
+        return when;
+    }
+    match when {
+        "now" => "立即生效",
+        "now, resets" => "立即重置渲染",
+        "next start" => "下次启动",
+        "rebind" => "改键",
+        _ => when,
+    }
 }
 
 /// Preserve the full value (including "title" and "default") and only
@@ -766,8 +871,8 @@ fn setting_row(selected: bool, editing: bool, binary: bool, spans: Vec<Span>) ->
             return None;
         }
         match value.text.as_str() {
-            "on" | "default (on)" | "title (on)" => Some(true),
-            "off" | "default (off)" | "title (off)" => Some(false),
+            "on" | "default (on)" | "title (on)" | "开启" | "默认（开启）" | "游戏原值（开启）" => Some(true),
+            "off" | "default (off)" | "title (off)" | "关闭" | "默认（关闭）" | "游戏原值（关闭）" => Some(false),
             _ => None,
         }
     });
@@ -776,13 +881,35 @@ fn setting_row(selected: bool, editing: bool, binary: bool, spans: Vec<Span>) ->
 
 fn shortcuts(hints: &[(&str, &str)]) -> Row {
     let spans = hints.iter().flat_map(|&(key, action)| {
+        let (key, action) = if overlay::simplified_chinese() {
+            zh::shortcut(key, action)
+        } else {
+            (key, action)
+        };
         [span(0, key, Tone::Heading), span(0, action, Tone::Dim)]
     }).collect();
     row(Band::Hints, spans)
 }
 
+fn navigation_hints(action: &str, editing: bool, slider: bool) -> Row {
+    let mut hints = Vec::with_capacity(6);
+    if editing && slider {
+        hints.push(("Down", "reset"));
+    } else {
+        hints.push(("Up/Down", "move"));
+    }
+    if action == "edit" {
+        hints.push(("Left/Right", "adjust"));
+    }
+    hints.push(("A/Enter", if editing { "set" } else { action }));
+    hints.push(("Tab", "page"));
+    hints.push(("B/Esc/Backspace", if editing { "cancel" } else { "back" }));
+    hints.push(("F10", "hide"));
+    shortcuts(&hints)
+}
+
 fn control_row_view(r: ControlRow) -> (&'static str, String, &'static str, &'static str) {
-    match r {
+    let (label, value, when, about) = match r {
         ControlRow::AimSensitivity => (
             "Aim sensitivity",
             format!("{:.4}", mnk::aim_sensitivity()),
@@ -858,7 +985,12 @@ fn control_row_view(r: ControlRow) -> (&'static str, String, &'static str, &'sta
             "now",
             "Restore all default Mouse & Keyboard settings and bindings in bindings.ini.",
         ),
+    };
+    if overlay::simplified_chinese() && let Some((label, about)) = zh::control(r) {
+        let value = if matches!(r, ControlRow::Bind(_)) { zh::keys(&value) } else { zh::choice(&value).to_owned() };
+        return (label, value, when, about);
     }
+    (label, value, when, about)
 }
 
 fn show_controls(s: &State) {
@@ -870,7 +1002,7 @@ fn show_controls(s: &State) {
     rows.push(row(
         Band::Plain,
         vec![
-            span(1, "Live Mouse & Keyboard (set in-game Controls preset to Classic).", Tone::Dim),
+            span(1, tr("Live Mouse & Keyboard (set in-game Controls preset to Classic).", "键鼠设置。请在游戏的手柄设置中选择「经典」预设。"), Tone::Dim),
             span(WHEN_AT + 6, format!("{}/{}", at + 1, list.len()), Tone::Dim),
         ],
     ));
@@ -891,21 +1023,22 @@ fn show_controls(s: &State) {
         };
         let mut spans = vec![span(LABEL_AT, label, label_tone)];
         if selected && s.menu.rebind.is_some() {
-            spans.push(span(VALUE_AT, "Press key...", Tone::Later));
-            spans.push(span(WHEN_AT, "listening", Tone::Later));
+            spans.push(span(VALUE_AT, tr("Press key...", "请按键盘键或鼠标键..."), Tone::Later));
+            spans.push(span(WHEN_AT, tr("listening", "等待输入"), Tone::Later));
         } else if let Some(e) = s.menu.edit.filter(|_| selected) {
-            spans.push(span(VALUE_AT, control_choice_text(item, e), Tone::Value));
-            spans.push(span(WHEN_AT, when, when_tone));
+            let value = control_choice_text(item, e);
+            spans.push(span(VALUE_AT, tr(&value, zh::choice(&value)), Tone::Value));
+            spans.push(span(WHEN_AT, timing(when), when_tone));
         } else {
             spans.push(span(VALUE_AT, value, Tone::Value));
-            spans.push(span(WHEN_AT, when, when_tone));
+            spans.push(span(WHEN_AT, timing(when), when_tone));
         }
         let editing = selected && (s.menu.edit.is_some() || s.menu.rebind.is_some());
         rows.push(setting_row(selected, editing, control_choice_count(item) == 2, spans));
     }
 
     rows.push(rule());
-    let about_text = list.get(at).map_or("", |&item| control_row_view(item).3);
+    let (_, _, current_when, about_text) = control_row_view(list[at]);
     let mut about = wrap(about_text, (COLUMNS - 2) as usize);
     about.resize(ABOUT_ROWS, String::new());
     for line in about.into_iter().take(ABOUT_ROWS) {
@@ -913,49 +1046,51 @@ fn show_controls(s: &State) {
     }
 
     let effect_text = if s.menu.rebind.is_some() {
-        "Press any keyboard key or Mouse1..Mouse5 to bind. Esc cancels; Delete clears.".to_owned()
+        tr("Press any keyboard key or Mouse1..Mouse5 to bind. Esc cancels; Delete clears.", "按键盘键或鼠标键 1 至 5 进行绑定。按 Esc 取消，按 Delete 清除。").to_owned()
     } else if let Some(ControlRow::Bind(i)) = list.get(at).copied() {
-        format!("Default: {}. Applies immediately and saves to bindings.ini.", mnk::CONTROLS[i].default_text)
+        let default = mnk::CONTROLS[i].default_text;
+        if overlay::simplified_chinese() {
+            format!("默认绑定为 {}。立即生效并保存到 bindings.ini。", zh::keys(default))
+        } else {
+            format!("Default: {default}. Applies immediately and saves to bindings.ini.")
+        }
+    } else if overlay::simplified_chinese() {
+        let when = if current_when == "next start" { "下次启动生效" } else { "立即生效" };
+        format!("保存到 bindings.ini，{when}。F5 切换步行模式，F6 切换光标锁定，F8 切换镜头回正，按 [ 或 ] 调整灵敏度。")
     } else {
         "Applies immediately and saves to bindings.ini. Hotkeys: F5 on-foot, F6 cursor, F8 auto-center, [/] sens.".to_owned()
     };
+    let effect_tone = if s.menu.rebind.is_some() || current_when == "next start" { Tone::Later } else { Tone::Now };
     let mut effect = wrap(&effect_text, (COLUMNS - 2) as usize);
     effect.resize(EFFECT_ROWS, String::new());
     for line in effect.into_iter().take(EFFECT_ROWS) {
         rows.push(row(
             Band::Plain,
-            vec![span(1, line, if s.menu.rebind.is_some() { Tone::Later } else { Tone::Now })],
+            vec![span(1, line, effect_tone)],
         ));
     }
 
-    let status = s.menu.note.clone().unwrap_or_else(|| match mnk::bindings_path() {
-        Some(p) => format!("File: {}", p.display()),
-        None => "Inactive: Mouse & Keyboard disabled (LARP_MNK=0, Enabled=0, or invalid bindings.ini).".to_owned(),
-    });
-    let max_status = (COLUMNS - 2) as usize;
-    let status = if status.chars().count() > max_status {
-        let tail: String = status
-            .chars()
-            .rev()
-            .take(max_status - 3)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect();
-        format!("...{tail}")
-    } else {
-        status
+    let status = match (&s.menu.note, mnk::bindings_path()) {
+        (Some(note), _) => status_line(note.clone(), false),
+        (None, Some(p)) => status_line(format!("{}{}", tr("File: ", "文件路径 "), p.display()), true),
+        (None, None) => tr(
+            "Inactive: Mouse & Keyboard disabled (LARP_MNK=0, Enabled=0, or invalid bindings.ini).",
+            "键鼠未启用（LARP_MNK=0、Enabled=0 或 bindings.ini 格式有误）。",
+        ).to_owned(),
     };
     rows.push(row(Band::Plain, vec![span(1, status, Tone::Later)]));
     rows.push(rule());
-    let hints: &[(&str, &str)] = if s.menu.rebind.is_some() {
-        &[("Key/Mouse1-5", "bind"), ("Esc", "cancel"), ("Delete", "clear")]
-    } else if s.menu.edit.is_some() {
-        &[("Left/Right", "choose"), ("A/Enter", "set"), ("B/Esc", "cancel")]
+    let hints = if s.menu.rebind.is_some() {
+        shortcuts(&[("Key/Mouse1-5", "bind"), ("Esc", "cancel"), ("Delete", "clear")])
     } else {
-        &[("Up/Down", "move"), ("Left/Right", "tab"), ("Enter", "edit/rebind"), ("Esc", "close"), ("F10", "hide")]
+        let action = match list.get(at) {
+            Some(ControlRow::Bind(_)) => "rebind",
+            Some(ControlRow::ResetDefaults) => "reset",
+            _ => "edit",
+        };
+        navigation_hints(action, s.menu.edit.is_some(), false)
     };
-    rows.push(shortcuts(hints));
+    rows.push(hints);
     overlay::show(Panel { columns: COLUMNS, rows });
 }
 
@@ -973,8 +1108,8 @@ fn show(s: &mut State) {
     let mut rows = Vec::new();
     rows.push(title_bar(page));
     let about_page = match PAGES[page] {
-        Page::Picture => "Read in the title's code.",
-        Page::Untested => "Read by the title; their effect on this host is not known.",
+        Page::Picture => tr("Read in the title's code.", "游戏代码会读取这些设置。"),
+        Page::Untested => tr("Read by the title; their effect on this host is not known.", "游戏会读取这些设置，实际效果尚未在本机验证。"),
     };
     rows.push(row(
         Band::Plain,
@@ -1000,25 +1135,30 @@ fn show(s: &mut State) {
             continue;
         }
         let label_tone = if selected { Tone::Heading } else { Tone::Text };
-        let mut spans = vec![span(LABEL_AT, opt.def.label, label_tone)];
+        let mut spans = vec![span(LABEL_AT, description(opt).0, label_tone)];
         match (&opt.env, s.menu.edit.filter(|_| selected)) {
             (Some((text, _)), _) => {
-                spans.push(span(VALUE_AT, text.clone(), Tone::Fixed));
-                spans.push(span(WHEN_AT, "environment", Tone::Fixed));
+                let value = if overlay::simplified_chinese() {
+                    zh::choice(&text.trim().to_ascii_lowercase()).to_owned()
+                } else {
+                    text.clone()
+                };
+                spans.push(span(VALUE_AT, value, Tone::Fixed));
+                spans.push(span(WHEN_AT, tr("environment", "环境变量"), Tone::Fixed));
             }
             (None, Some(e)) => {
                 spans.push(span(
                     VALUE_AT,
-                    opt.text(pick(e)),
+                    display_value(opt, pick(e)),
                     Tone::Value,
                 ));
                 let (w, t) = when_text(opt.when(s.live));
-                spans.push(span(WHEN_AT, w, t));
+                spans.push(span(WHEN_AT, timing(w), t));
             }
             (None, None) => {
-                spans.push(span(VALUE_AT, opt.text(opt.wanted), Tone::Value));
+                spans.push(span(VALUE_AT, display_value(opt, opt.wanted), Tone::Value));
                 let (w, t) = when_text(opt.when(s.live));
-                spans.push(span(WHEN_AT, w, t));
+                spans.push(span(WHEN_AT, timing(w), t));
             }
         }
         let editing = selected && s.menu.edit.is_some();
@@ -1026,7 +1166,7 @@ fn show(s: &mut State) {
     }
     rows.push(rule());
     let selected = list.get(at).map(|&o| &s.opts[o]);
-    let mut about = selected.map_or_else(Vec::new, |o| wrap(o.def.about, (COLUMNS - 2) as usize));
+    let mut about = selected.map_or_else(Vec::new, |o| wrap(description(o).1, (COLUMNS - 2) as usize));
     about.resize(ABOUT_ROWS, String::new());
     for line in about.into_iter().take(ABOUT_ROWS) {
         rows.push(row(Band::Plain, vec![span(1, line, Tone::Text)]));
@@ -1034,10 +1174,14 @@ fn show(s: &mut State) {
     let (effect, effect_tone, state_line) = match selected {
         Some(o) => match (&o.env, o.def.env) {
             (Some((text, _)), Some(var)) => (
-                format!("Fixed by {var}={text} in the environment; the file's value is not used."),
+                if overlay::simplified_chinese() {
+                    format!("由环境变量 {var}={text} 锁定，配置文件中的值不生效。")
+                } else {
+                    format!("Fixed by {var}={text} in the environment; the file's value is not used.")
+                },
                 Tone::Fixed,
                 if o.def.target == Target::UpscalerScale {
-                    super::ours_status(o.def.target)
+                    live_status(o.def.target)
                 } else {
                     String::new()
                 },
@@ -1050,11 +1194,15 @@ fn show(s: &mut State) {
                     Tone::Later
                 };
                 let running = if o.wanted != o.running && !matches!(when, When::Now | When::Reset) {
-                    format!("This run: {}.", o.text(o.running))
+                    if overlay::simplified_chinese() {
+                        format!("本次运行使用{}。", display_value(o, o.running))
+                    } else {
+                        format!("This run: {}.", o.text(o.running))
+                    }
                 } else {
-                    super::ours_status(o.def.target)
+                    live_status(o.def.target)
                 };
-                (file::when(when), tone, running)
+                (effect_text(when), tone, running)
             }
         },
         None => (String::new(), Tone::Dim, String::new()),
@@ -1064,7 +1212,7 @@ fn show(s: &mut State) {
     for line in effect.into_iter().take(EFFECT_ROWS) {
         rows.push(row(Band::Plain, vec![span(1, line, effect_tone)]));
     }
-    let line = s.menu.note.clone().unwrap_or(state_line);
+    let line = status_line(s.menu.note.clone().unwrap_or(state_line), false);
     rows.push(row(Band::Plain, vec![span(1, line, Tone::Later)]));
     if s.menu.note.is_none() && s.manager.is_none() && selected.is_some_and(|o| o.def.target.in_block()) {
         let last = rows.len() - 1;
@@ -1072,20 +1220,14 @@ fn show(s: &mut State) {
             Band::Plain,
             vec![span(
                 1,
-                "No hooks for this build: the title's settings are not changed.",
+                tr("No hooks for this build: the title's settings are not changed.", "当前版本不支持修改游戏设置，游戏原值保持不变。"),
                 Tone::Fixed,
             )],
         );
     }
     rows.push(rule());
-    let hints: &[(&str, &str)] = if s.menu.edit.is_some() && selected.is_some_and(|o| o.def.target == Target::FirstPersonFov) {
-        &[("Left/Right", "adjust"), ("Down", "reset"), ("A/Enter", "save"), ("B/Esc", "cancel")]
-    } else if s.menu.edit.is_some() {
-        &[("Left/Right", "choose"), ("A/Enter", "set"), ("B/Esc", "cancel")]
-    } else {
-        &[("Up/Down", "move"), ("Left/Right", "page"), ("A/Enter", "change"), ("B/Esc", "close"), ("F10", "hide")]
-    };
-    rows.push(shortcuts(hints));
+    let slider = selected.is_some_and(|o| o.def.target == Target::FirstPersonFov);
+    rows.push(navigation_hints("edit", s.menu.edit.is_some(), slider));
     overlay::show(Panel {
         columns: COLUMNS,
         rows,
@@ -1109,8 +1251,99 @@ mod tests {
     }
 
     #[test]
+    fn chinese_descriptions_and_values_fit_the_menu() {
+        let width = usize::from(COLUMNS - 2);
+        let check = |name: &str, (label, about): (&str, &str)| {
+            assert!(overlay::text_columns(label) < VALUE_AT - LABEL_AT, "{name}: {label}");
+            assert!(!about.is_ascii(), "{name}");
+            let lines = wrap(about, width);
+            assert!(lines.len() <= ABOUT_ROWS, "{name}: {lines:?}");
+            assert!(lines.iter().all(|s| usize::from(overlay::text_columns(s)) <= width));
+            assert_eq!(lines.concat().replace(' ', ""), about.replace(' ', ""), "{name}");
+        };
+        for def in larp_game::settings::SETTINGS {
+            check(def.key, zh::setting(def.key).expect(def.key));
+            for c in def.choices {
+                let display = zh::choice(c.text);
+                if c.text.starts_with(|c: char| c.is_ascii_alphabetic()) {
+                    assert_ne!(c.text, display, "{}", def.key);
+                }
+                assert!(overlay::text_columns(display) < WHEN_AT - VALUE_AT, "{}", def.key);
+            }
+            if let When::Start(reason) = def.when {
+                assert_ne!(reason, zh::reason(reason));
+                assert!(wrap(zh::reason(reason), width).len() <= EFFECT_ROWS);
+            }
+        }
+        for row in control_rows() {
+            check(&format!("{row:?}"), zh::control(row).unwrap());
+            for i in 0..control_choice_count(row) {
+                let raw = control_choice_text(row, i);
+                if !raw.starts_with(|c: char| c.is_ascii_digit()) {
+                    assert_ne!(raw, zh::choice(&raw), "{row:?}");
+                }
+            }
+        }
+        for m in mnk::CONTROLS {
+            assert!(overlay::text_columns(&zh::keys(m.default_text)) < WHEN_AT - VALUE_AT, "{}", m.key);
+        }
+    }
+
+    #[test]
+    fn chinese_status_keeps_numbers_driver_details_and_path_tail() {
+        let status = zh::status("DLSS 3x configured, recent average 2.8x. 4x requested, cap 3x.");
+        for part in ["DLSS 3x", "2.8x", "4x", "上限 3x"] {
+            assert!(status.contains(part), "{status}");
+        }
+        assert!(zh::status("DLSS error 0x1234.").contains("0x1234"));
+        assert_eq!(zh::keys("Shift, Mouse4"), "Shift、鼠标键 4");
+        let path = format!("{}bindings.ini", "设置/".repeat(30));
+        let line = status_line(path, true);
+        assert!(line.ends_with("bindings.ini") && overlay::text_columns(&line) <= COLUMNS - 2);
+        assert_eq!(wrap("设置 DLSS 画面", 6), ["设置", "DLSS", "画面"]);
+        assert_eq!(wrap("设置画面。", 8), ["设置画", "面。"]);
+    }
+
+    #[test]
+    fn horizontal_preview_does_not_save_and_backspace_returns_without_repeating() {
+        let mut s = open_menu();
+        let def = larp_game::settings::SETTINGS.iter().find(|d| d.key == "reflection_quality").unwrap();
+        s.menu.page = 1;
+        s.opts.push(Opt {
+            def, wanted: None, running: None, queued: None, title: None, env: None,
+        });
+        act_on(&mut s, RIGHT);
+        assert_eq!(s.menu.page, 1);
+        assert_eq!(s.menu.edit, Some(1));
+        assert!(s.opts[0].wanted.is_none());
+        s.menu.held = RIGHT;
+        s.menu.repeat = Some((RIGHT, Instant::now()));
+        assert!(poll(&mut s, RIGHT, true, &[0x08]));
+        assert!(s.menu.repeat.is_none());
+        assert!(s.menu.open && s.menu.edit.is_none());
+        assert!(poll(&mut s, 0, true, &[0x08]));
+        assert!(s.menu.open);
+        assert!(poll(&mut s, 0, false, &[]));
+        act_on(&mut s, LEFT);
+        assert_eq!(s.menu.edit, Some(def.choices.len()));
+        act_on(&mut s, NEXT_PAGE);
+        assert_eq!(s.menu.page, CONTROLS_PAGE);
+        assert!(s.menu.edit.is_none() && s.opts[0].wanted.is_none());
+        assert!(poll(&mut s, 0, true, &[0x08]));
+        assert!(!s.menu.open);
+        assert!(!poll(&mut s, 0, false, &[]));
+        let mut rb = Rebind { control_idx: 0, wait_release: false, ignored: Vec::new() };
+        assert_eq!(rb.next_key(&[0x08]), Some(0x08));
+    }
+
+    #[test]
     fn switches_keep_default_labels_and_exclude_locked_or_multi_choice_values() {
         for (binary, text, tone, toggle) in [
+            (true, "默认（关闭）", Tone::Value, Some(false)),
+            (true, "游戏原值（开启）", Tone::Value, Some(true)),
+            (true, "开启", Tone::Value, Some(true)),
+            (false, "开启", Tone::Value, None),
+            (true, "关闭", Tone::Fixed, None),
             (true, "default (off)", Tone::Value, Some(false)),
             (true, "title (on)", Tone::Value, Some(true)),
             (true, "on", Tone::Value, Some(true)),
@@ -1303,7 +1536,7 @@ mod tests {
             assert!(poll(&mut s, CONFIRM, true, &[0x0d]));
             assert!(poll(&mut s, confirm | BACK, true, &[0x1b]));
             assert!(s.menu.open && s.menu.rebind.is_none());
-            assert_eq!(s.menu.note.as_deref(), Some("Rebind cancelled."));
+            assert_eq!(s.menu.note.as_deref(), Some(tr("Rebind cancelled.", "已取消改键。")));
             assert!(poll(&mut s, BACK, true, &[0x1b, b'K']));
             assert!(s.menu.open && s.menu.rebind.is_none());
         }
@@ -1369,7 +1602,7 @@ mod tests {
             assert!(poll(&mut s, BACK, true, &[b'W', b'K', 0x1b]));
             assert!(s.menu.open && s.menu.rebind.is_none());
             // A save attempt, including a failed one, reports a different note.
-            assert_eq!(s.menu.note.as_deref(), Some("Rebind cancelled."));
+            assert_eq!(s.menu.note.as_deref(), Some(tr("Rebind cancelled.", "已取消改键。")));
             assert_eq!(mnk::take_rebind_mouse_vk(), None);
             assert!(poll(&mut s, BACK, true, &[b'W', b'K', 0x1b]));
             assert!(s.menu.open);
@@ -1384,7 +1617,7 @@ mod tests {
             assert!(!rb.wait_release);
             assert_eq!(rb.next_key(b"K"), Some(b'K'));
             assert!(poll(&mut s, BACK, true, &[0x1b]));
-            assert_eq!(s.menu.note.as_deref(), Some("Rebind cancelled."));
+            assert_eq!(s.menu.note.as_deref(), Some(tr("Rebind cancelled.", "已取消改键。")));
         }
     }
 
@@ -1511,7 +1744,7 @@ mod tests {
             let about = wrap(def.about, (COLUMNS - 2) as usize);
             assert!(about.len() <= ABOUT_ROWS, "{key}: {about:?}");
             assert!(def.about.starts_with("Experimental"), "{key}");
-            assert!(def.label.chars().count() < usize::from(VALUE_AT - LABEL_AT), "{key}");
+            assert!(overlay::text_columns(def.label) < VALUE_AT - LABEL_AT, "{key}");
         }
     }
 }

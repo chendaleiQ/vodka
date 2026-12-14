@@ -166,8 +166,13 @@ mod dialog {
         let edit_style = wm::WS_BORDER | tab | wm::ES_AUTOHSCROLL as u32;
         item(edit_style, [12, 34, 236, 17], EDIT as u16, edit, default);
         let action = wm::BS_OWNERDRAW as u32 | tab;
-        item(action, [190, 61, 58, 20], wm::IDOK as u16, button, "OK");
-        item(action, [126, 61, 58, 20], wm::IDCANCEL as u16, button, "Cancel");
+        let (ok, cancel) = if larp_gpu::overlay::simplified_chinese() {
+            ("确定", "取消")
+        } else {
+            ("OK", "Cancel")
+        };
+        item(action, [190, 61, 58, 20], wm::IDOK as u16, button, ok);
+        item(action, [126, 61, 58, 20], wm::IDCANCEL as u16, button, cancel);
         // The template must start on a DWORD.
         let template: Vec<u32> = t
             .chunks(2)
