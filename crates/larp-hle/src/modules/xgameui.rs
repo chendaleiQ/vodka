@@ -112,7 +112,9 @@ fn limit(typed: &str, max: u32) -> String {
 
 mod dialog {
     use windows_sys::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows_sys::Win32::Graphics::Gdi as gdi;
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::UI::Controls::{DRAWITEMSTRUCT, ODS_FOCUS, ODS_SELECTED};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
     use windows_sys::Win32::UI::WindowsAndMessaging::{self as wm, DLGTEMPLATE};
 
@@ -128,7 +130,7 @@ mod dialog {
     }
 
     /// The description, an edit box with the default text, OK and Cancel,
-    /// from an in-memory template (dialog units, the system font); Enter
+    /// from an in-memory template (dialog units, Segoe UI); Enter
     /// accepts, Esc cancels; `None` if dismissed.
     pub(super) fn ask(title: &str, description: &str, default: &str, max: u32) -> Option<String> {
         let mut t: Vec<u16> = Vec::new();
@@ -140,11 +142,13 @@ mod dialog {
             t.push(0);
         }
         let style = wm::WS_POPUP | wm::WS_CAPTION | wm::WS_SYSMENU;
-        let flags = (wm::DS_MODALFRAME | wm::DS_CENTER | wm::DS_SETFOREGROUND) as u32;
+        let flags = (wm::DS_MODALFRAME | wm::DS_CENTER | wm::DS_SETFOREGROUND | wm::DS_SETFONT) as u32;
         dword(&mut t, style | flags);
         dword(&mut t, wm::WS_EX_TOPMOST);
-        t.extend([4, 0, 0, 240, 62, 0, 0]); // items, x, y, cx, cy, no menu, default class
+        t.extend([4, 0, 0, 260, 92, 0, 0]); // items, x, y, cx, cy, no menu, default class
         text(&mut t, title);
+        t.push(10); // point size
+        text(&mut t, "Segoe UI");
         let mut item = |style: u32, rect: [u16; 4], id: u16, class: u16, caption: &str| {
             if t.len() % 2 == 1 {
                 t.push(0); // items start on a DWORD
@@ -158,13 +162,12 @@ mod dialog {
         };
         let (button, edit, label) = (0x80, 0x81, 0x82);
         let tab = wm::WS_TABSTOP;
-        item(0, [7, 7, 226, 10], 0xffff, label, description);
+        item(0, [12, 9, 236, 22], 0xffff, label, description);
         let edit_style = wm::WS_BORDER | tab | wm::ES_AUTOHSCROLL as u32;
-        item(edit_style, [7, 20, 226, 12], EDIT as u16, edit, default);
-        let ok = wm::BS_DEFPUSHBUTTON as u32 | tab;
-        item(ok, [129, 40, 50, 14], wm::IDOK as u16, button, "OK");
-        let cancel = wm::BS_PUSHBUTTON as u32 | tab;
-        item(cancel, [183, 40, 50, 14], wm::IDCANCEL as u16, button, "Cancel");
+        item(edit_style, [12, 34, 236, 17], EDIT as u16, edit, default);
+        let action = wm::BS_OWNERDRAW as u32 | tab;
+        item(action, [190, 61, 58, 20], wm::IDOK as u16, button, "OK");
+        item(action, [126, 61, 58, 20], wm::IDCANCEL as u16, button, "Cancel");
         // The template must start on a DWORD.
         let template: Vec<u32> = t
             .chunks(2)
@@ -185,14 +188,73 @@ mod dialog {
         entry.typed
     }
 
+    fn color([r, g, b]: [u8; 3]) -> u32 {
+        u32::from_le_bytes([r, g, b, 0])
+    }
+
+    fn paint_action(item: &DRAWITEMSTRUCT) {
+        let dc = item.hDC;
+        let mut rect = item.rcItem;
+        let p = larp_gpu::overlay::palette();
+        let (background, foreground) = if item.CtlID == wm::IDOK as u32 {
+            (p.accent, p.accent_fg)
+        } else {
+            (p.surface_hover, p.fg)
+        };
+        // SAFETY: WM_DRAWITEM provides this DC for the duration of the call.
+        // Restore all selected objects and colours before returning it.
+        unsafe {
+            let state = gdi::SaveDC(dc);
+            if state == 0 {
+                return;
+            }
+            let brush = gdi::GetStockObject(gdi::DC_BRUSH);
+            gdi::SetDCBrushColor(dc, color(p.bg_elevated));
+            gdi::FillRect(dc, &rect, brush);
+            gdi::SelectObject(dc, brush);
+            gdi::SelectObject(dc, gdi::GetStockObject(gdi::NULL_PEN));
+            gdi::SetDCBrushColor(dc, color(background));
+            let radius = (rect.bottom - rect.top) / 3;
+            gdi::RoundRect(dc, rect.left, rect.top, rect.right, rect.bottom, radius, radius);
+            gdi::SetBkMode(dc, gdi::TRANSPARENT as i32);
+            gdi::SetTextColor(dc, color(foreground));
+            let mut caption = [0u16; 32];
+            let n = wm::GetWindowTextW(item.hwndItem, caption.as_mut_ptr(), caption.len() as i32);
+            if item.itemState & ODS_SELECTED != 0 {
+                rect.top += 2;
+            }
+            let align = gdi::DT_CENTER | gdi::DT_VCENTER | gdi::DT_SINGLELINE;
+            gdi::DrawTextW(dc, caption.as_ptr(), n, &mut rect, align);
+            if item.itemState & ODS_FOCUS != 0 {
+                gdi::InflateRect(&mut rect, -3, -3);
+                gdi::DrawFocusRect(dc, &rect);
+            }
+            gdi::RestoreDC(dc, state);
+        }
+    }
+
     extern "system" fn procedure(dialog: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> isize {
         // SAFETY: our dialog; its user data is the `Entry` from `ask`,
         // stored at WM_INITDIALOG.
         unsafe {
             let edit = wm::GetDlgItem(dialog, EDIT);
             match message {
+                wm::WM_CTLCOLORDLG | wm::WM_CTLCOLORSTATIC | wm::WM_CTLCOLOREDIT => {
+                    let p = larp_gpu::overlay::palette();
+                    let bg = if message == wm::WM_CTLCOLOREDIT { p.surface } else { p.bg_elevated };
+                    let dc = wparam as gdi::HDC;
+                    gdi::SetTextColor(dc, color(p.fg));
+                    gdi::SetBkColor(dc, color(bg));
+                    gdi::SetDCBrushColor(dc, color(bg));
+                    gdi::GetStockObject(gdi::DC_BRUSH) as isize
+                }
+                wm::WM_DRAWITEM if matches!(wparam as i32, wm::IDOK | wm::IDCANCEL) && lparam != 0 => {
+                    paint_action(&*(lparam as *const DRAWITEMSTRUCT));
+                    1
+                }
                 wm::WM_INITDIALOG => {
                     wm::SetWindowLongPtrW(dialog, wm::GWLP_USERDATA, lparam);
+                    wm::SendMessageW(dialog, wm::DM_SETDEFID, wm::IDOK as WPARAM, 0);
                     let entry = &*(lparam as *const Entry);
                     wm::SendMessageW(edit, EM_LIMITTEXT, entry.max as WPARAM, 0);
                     wm::SendMessageW(edit, EM_SETSEL, 0, -1);

@@ -751,19 +751,34 @@ fn when_text(when: When) -> (&'static str, Tone) {
 
 fn title_bar(page: usize) -> Row {
     let mut title = vec![span(1, "Settings", Tone::Heading)];
-    let mut column = 42;
     for (i, name) in ["Picture", "Untested", "Controls"].iter().enumerate() {
         let tone = if i == page { Tone::Value } else { Tone::Dim };
-        let text = if i == page {
-            format!("[{name}]")
-        } else {
-            format!(" {name} ")
-        };
-        let width = text.len() as u16 + 1;
-        title.push(span(column, text, tone));
-        column += width;
+        title.push(span(46 + i as u16 * 10, *name, tone));
     }
     row(Band::Title, title)
+}
+
+/// Preserve the full value (including "title" and "default") and only
+/// show a switch for genuine two-choice settings, never e.g. Off/On/Boost.
+fn setting_row(selected: bool, editing: bool, binary: bool, spans: Vec<Span>) -> Row {
+    let toggle = spans.get(1).and_then(|value| {
+        if !binary || value.tone == Tone::Fixed {
+            return None;
+        }
+        match value.text.as_str() {
+            "on" | "default (on)" | "title (on)" => Some(true),
+            "off" | "default (off)" | "title (off)" => Some(false),
+            _ => None,
+        }
+    });
+    row(Band::Setting { selected, editing, toggle }, spans)
+}
+
+fn shortcuts(hints: &[(&str, &str)]) -> Row {
+    let spans = hints.iter().flat_map(|&(key, action)| {
+        [span(0, key, Tone::Heading), span(0, action, Tone::Dim)]
+    }).collect();
+    row(Band::Hints, spans)
 }
 
 fn control_row_view(r: ControlRow) -> (&'static str, String, &'static str, &'static str) {
@@ -863,7 +878,7 @@ fn show_controls(s: &State) {
 
     for slot in 0..VISIBLE {
         let Some(&item) = list.get(top + slot) else {
-            rows.push(row(Band::Plain, Vec::new()));
+            rows.push(setting_row(false, false, false, Vec::new()));
             continue;
         };
         let selected = top + slot == at;
@@ -876,16 +891,17 @@ fn show_controls(s: &State) {
         };
         let mut spans = vec![span(LABEL_AT, label, label_tone)];
         if selected && s.menu.rebind.is_some() {
-            spans.push(span(VALUE_AT, "[ Press key... ]", Tone::Later));
+            spans.push(span(VALUE_AT, "Press key...", Tone::Later));
             spans.push(span(WHEN_AT, "listening", Tone::Later));
         } else if let Some(e) = s.menu.edit.filter(|_| selected) {
-            spans.push(span(VALUE_AT, format!("< {} >", control_choice_text(item, e)), Tone::Value));
+            spans.push(span(VALUE_AT, control_choice_text(item, e), Tone::Value));
             spans.push(span(WHEN_AT, when, when_tone));
         } else {
             spans.push(span(VALUE_AT, value, Tone::Value));
             spans.push(span(WHEN_AT, when, when_tone));
         }
-        rows.push(row(if selected { Band::Selected } else { Band::Plain }, spans));
+        let editing = selected && (s.menu.edit.is_some() || s.menu.rebind.is_some());
+        rows.push(setting_row(selected, editing, control_choice_count(item) == 2, spans));
     }
 
     rows.push(rule());
@@ -932,14 +948,14 @@ fn show_controls(s: &State) {
     };
     rows.push(row(Band::Plain, vec![span(1, status, Tone::Later)]));
     rows.push(rule());
-    let hints = if s.menu.rebind.is_some() {
-        "Press key or Mouse1-5   Esc cancel   Delete clear"
+    let hints: &[(&str, &str)] = if s.menu.rebind.is_some() {
+        &[("Key/Mouse1-5", "bind"), ("Esc", "cancel"), ("Delete", "clear")]
     } else if s.menu.edit.is_some() {
-        "Left/Right choose   A/Enter set   B/Esc cancel"
+        &[("Left/Right", "choose"), ("A/Enter", "set"), ("B/Esc", "cancel")]
     } else {
-        "Up/Down move  Left/Right tab  Enter edit/rebind  Esc close  F10 hide"
+        &[("Up/Down", "move"), ("Left/Right", "tab"), ("Enter", "edit/rebind"), ("Esc", "close"), ("F10", "hide")]
     };
-    rows.push(row(Band::Plain, vec![span(1, hints, Tone::Dim)]));
+    rows.push(shortcuts(hints));
     overlay::show(Panel { columns: COLUMNS, rows });
 }
 
@@ -970,7 +986,7 @@ fn show(s: &mut State) {
     rows.push(rule());
     for slot in 0..VISIBLE {
         let Some(&o) = list.get(top + slot) else {
-            rows.push(row(Band::Plain, Vec::new()));
+            rows.push(setting_row(false, false, false, Vec::new()));
             continue;
         };
         let opt = &s.opts[o];
@@ -993,7 +1009,7 @@ fn show(s: &mut State) {
             (None, Some(e)) => {
                 spans.push(span(
                     VALUE_AT,
-                    format!("< {} >", opt.text(pick(e))),
+                    opt.text(pick(e)),
                     Tone::Value,
                 ));
                 let (w, t) = when_text(opt.when(s.live));
@@ -1005,14 +1021,8 @@ fn show(s: &mut State) {
                 spans.push(span(WHEN_AT, w, t));
             }
         }
-        rows.push(row(
-            if selected {
-                Band::Selected
-            } else {
-                Band::Plain
-            },
-            spans,
-        ));
+        let editing = selected && s.menu.edit.is_some();
+        rows.push(setting_row(selected, editing, opt.def.choices.len() == 2, spans));
     }
     rows.push(rule());
     let selected = list.get(at).map(|&o| &s.opts[o]);
@@ -1068,14 +1078,14 @@ fn show(s: &mut State) {
         );
     }
     rows.push(rule());
-    let hints = if s.menu.edit.is_some() && selected.is_some_and(|o| o.def.target == Target::FirstPersonFov) {
-        "Left/Right adjust   Down reset   A/Enter save   B/Esc cancel"
+    let hints: &[(&str, &str)] = if s.menu.edit.is_some() && selected.is_some_and(|o| o.def.target == Target::FirstPersonFov) {
+        &[("Left/Right", "adjust"), ("Down", "reset"), ("A/Enter", "save"), ("B/Esc", "cancel")]
     } else if s.menu.edit.is_some() {
-        "Left/Right choose   A/Enter set   B/Esc cancel"
+        &[("Left/Right", "choose"), ("A/Enter", "set"), ("B/Esc", "cancel")]
     } else {
-        "Up/Down move   Left/Right page   A/Enter change   B/Esc close   F10 hide"
+        &[("Up/Down", "move"), ("Left/Right", "page"), ("A/Enter", "change"), ("B/Esc", "close"), ("F10", "hide")]
     };
-    rows.push(row(Band::Plain, vec![span(1, hints, Tone::Dim)]));
+    rows.push(shortcuts(hints));
     overlay::show(Panel {
         columns: COLUMNS,
         rows,
@@ -1095,6 +1105,26 @@ mod tests {
             manager: None,
             live: false,
             applied: false,
+        }
+    }
+
+    #[test]
+    fn switches_keep_default_labels_and_exclude_locked_or_multi_choice_values() {
+        for (binary, text, tone, toggle) in [
+            (true, "default (off)", Tone::Value, Some(false)),
+            (true, "title (on)", Tone::Value, Some(true)),
+            (true, "on", Tone::Value, Some(true)),
+            (true, "off", Tone::Fixed, None),
+            (true, "auto", Tone::Value, None),
+            (false, "on", Tone::Value, None),
+        ] {
+            let row = setting_row(true, false, binary, vec![
+                span(LABEL_AT, "Value", Tone::Heading),
+                span(VALUE_AT, text, tone),
+                span(WHEN_AT, "now", Tone::Now),
+            ]);
+            assert_eq!(row.band, Band::Setting { selected: true, editing: false, toggle });
+            assert_eq!(row.spans[1].text, text);
         }
     }
 

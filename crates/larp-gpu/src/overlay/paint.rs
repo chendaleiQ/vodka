@@ -1,0 +1,331 @@
+//! Host-side version of launcher/src/shell.css. Keep the outside rectangular:
+//! the D3D12 copy path replaces opaque pixels and cannot blend with the game.
+use super::font::{Align::*, Face::*, Font};
+use super::{
+    Band, CELL_W, Look, Panel, Picture, Tone, blend, palette, row_height, size, tone, top,
+};
+
+type Rgb = [u8; 3];
+
+impl Picture {
+    /// Half-open pixel bounds. Round only the inner surfaces.
+    fn rect(&mut self, [l, t, r, b]: [u32; 4], radius: u32, ink: Rgb) {
+        let r = r.min(self.width);
+        let b = b.min(self.height);
+        if l >= r || t >= b {
+            return;
+        }
+        let radius = radius.min((r - l) / 2).min((b - t) / 2);
+        for y in t..b {
+            let dy = radius.saturating_sub((y - t).min(b - y - 1));
+            let inset = if dy == 0 {
+                0
+            } else {
+                let d = dy as f32 - 0.5;
+                radius - ((radius * radius) as f32 - d * d).sqrt().round() as u32
+            };
+            let start = y * self.width;
+            self.pixels[(start + l + inset) as usize..(start + r - inset) as usize].fill(ink);
+        }
+    }
+}
+
+pub(super) fn raster(panel: &Panel, look: Look) -> Picture {
+    let p = palette();
+    let px = |n| look.px(n);
+    let (w, h) = size(panel, &look);
+    let (width, height) = (px(w).max(1), px(h).max(1));
+    let one = px(1).max(1);
+    let mut pic = Picture {
+        width,
+        height,
+        pixels: vec![p.bg; (width * height) as usize],
+    };
+    let line = blend(p.page(), p.fg, 0.09);
+    let (left, right) = (px(look.margin), px(w - look.margin));
+    let edge = |col: u16| px(look.margin + u32::from(col) * CELL_W);
+    let body = Font(Body, px(16));
+    let small = Font(Body, px(15));
+    let label = Font(Bold, px(16));
+    let mut y = top(panel, &look);
+    pic.rect([one, one, width - one, height - one], 0, p.page());
+    for row in &panel.rows {
+        let rh = row_height(&row.band, &look);
+        let (t, b, mid) = (px(y), px(y + rh), px(y + rh / 2));
+        let spans = &row.spans;
+        match &row.band {
+            Band::Title => {
+                pic.rect([0, 0, width, b], 0, p.bg);
+                Font(Logo, px(24)).draw(&mut pic, "VODKA", [left, edge(11), mid], Left, p.fg);
+                pic.rect(
+                    [edge(11), t + px(16), edge(11) + one, b - px(16)],
+                    0,
+                    p.border_strong,
+                );
+                if let Some(name) = spans.first() {
+                    Font(Bold, px(27)).draw(
+                        &mut pic,
+                        &name.text,
+                        [edge(13), edge(40), mid],
+                        Left,
+                        p.fg,
+                    );
+                }
+                for tab in spans.iter().skip(1) {
+                    let l = edge(tab.column);
+                    let r = edge(tab.column + 9);
+                    let active = tab.tone == Tone::Value;
+                    if active {
+                        pic.rect([l, t + px(10), r, b - px(10)], px(8), p.surface_hover);
+                    }
+                    label.draw(
+                        &mut pic,
+                        &tab.text,
+                        [l, r, mid],
+                        Center,
+                        if active { p.fg } else { p.fg_muted },
+                    );
+                }
+            }
+            Band::Hints => {
+                let mid = (t + height) / 2;
+                pic.rect([0, t, width, height], 0, p.bg);
+                let mut x = left;
+                for pair in spans.chunks_exact(2) {
+                    let key = &pair[0].text;
+                    let action = &pair[1].text;
+                    let end = x + small.width(key) + px(16);
+                    pic.rect([x, mid - px(12), end, mid + px(12)], px(6), p.surface_hover);
+                    small.draw(&mut pic, key, [x, end, mid], Center, p.fg);
+                    let next = end + px(7);
+                    small.draw(&mut pic, action, [next, right, mid], Left, p.fg_muted);
+                    x = next + small.width(action) + px(20);
+                }
+            }
+            Band::Setting { selected, .. } | Band::Slider { selected, .. } => {
+                if *selected {
+                    pic.rect([left, t, right, b], px(8), p.selected_band());
+                    pic.rect([left, t + px(6), left + px(3), b - px(6)], px(2), p.accent);
+                } else if !spans.is_empty() {
+                    pic.rect([edge(2), b - one, right - px(16), b], 0, line);
+                }
+                if let [name, value, when] = spans.as_slice() {
+                    let editing = matches!(row.band, Band::Setting { editing: true, .. });
+                    let (l, r) = (edge(value.column), edge(when.column) - px(32));
+                    body.draw(
+                        &mut pic,
+                        &name.text,
+                        [edge(name.column), l - px(10), mid],
+                        Left,
+                        p.fg,
+                    );
+                    let (bg, fg) = if editing {
+                        (p.accent, p.accent_fg)
+                    } else if value.tone == Tone::Fixed {
+                        (p.surface, p.warn)
+                    } else if *selected {
+                        (p.surface_hover, p.fg)
+                    } else {
+                        (p.surface, p.fg)
+                    };
+                    if let Band::Setting {
+                        toggle: Some(on), ..
+                    } = row.band
+                    {
+                        // Match .switch-track and its 18px thumb. The text
+                        // still distinguishes a default from an explicit value.
+                        let track = [l, mid - px(12), l + px(42), mid + px(12)];
+                        let thumb = if on { p.accent_fg } else { p.fg_muted };
+                        if on {
+                            pic.rect(track, px(12), p.accent);
+                        } else {
+                            pic.rect(track, px(12), blend(p.surface_hover, p.fg, 0.18));
+                            pic.rect(
+                                [l + one, track[1] + one, track[2] - one, track[3] - one],
+                                px(11),
+                                p.surface_hover,
+                            );
+                        }
+                        let cx = l + px(if on { 30 } else { 12 });
+                        pic.rect(
+                            [cx - px(9), mid - px(9), cx + px(9), mid + px(9)],
+                            px(9),
+                            thumb,
+                        );
+                        body.draw(
+                            &mut pic,
+                            &value.text,
+                            [l + px(54), r, mid],
+                            Left,
+                            if editing { p.accent } else { p.fg },
+                        );
+                    } else {
+                        pic.rect([l, t + px(3), r, b - px(3)], px(6), bg);
+                        body.draw(
+                            &mut pic,
+                            &value.text,
+                            [l + px(12), r - px(12), mid],
+                            Left,
+                            fg,
+                        );
+                    }
+                    let ink = tone(when.tone);
+                    let x = edge(when.column);
+                    pic.rect([x, mid - px(3), x + px(6), mid + px(3)], px(3), ink);
+                    small.draw(&mut pic, &when.text, [x + px(14), right, mid], Left, ink);
+                }
+                if let Band::Slider {
+                    start, end, mark, ..
+                } = row.band
+                {
+                    let (l, r) = (edge(start), edge(end));
+                    let x = l + (u64::from(r - l) * u64::from(mark) / u64::from(u16::MAX)) as u32;
+                    pic.rect([l, mid - px(2), r, mid + px(2)], px(2), p.border_strong);
+                    pic.rect([l, mid - px(2), x, mid + px(2)], px(2), p.accent);
+                    let knob = px(7);
+                    pic.rect([x - knob, mid - knob, x + knob, mid + knob], knob, p.fg);
+                    if let [name, value, reset, status] = spans.as_slice() {
+                        body.draw(
+                            &mut pic,
+                            &name.text,
+                            [edge(name.column), edge(value.column), mid],
+                            Left,
+                            p.fg,
+                        );
+                        label.draw(
+                            &mut pic,
+                            &value.text,
+                            [edge(value.column), l - px(20), mid],
+                            Right,
+                            p.accent,
+                        );
+                        let (a, z) = (
+                            edge(reset.column),
+                            edge(reset.column + reset.text.len() as u16),
+                        );
+                        pic.rect([a, t + px(3), z, b - px(3)], px(6), p.surface_hover);
+                        small.draw(
+                            &mut pic,
+                            reset.text.trim_matches(['[', ']']),
+                            [a, z, mid],
+                            Center,
+                            tone(reset.tone),
+                        );
+                        small.draw(
+                            &mut pic,
+                            &status.text,
+                            [edge(status.column), right, mid],
+                            Left,
+                            tone(status.tone),
+                        );
+                    }
+                }
+            }
+            Band::Rule => pic.rect([left, mid, right, mid + one], 0, line),
+            Band::Head => {
+                let mid = mid - px(4);
+                let b = b - px(8);
+                pic.rect(
+                    [left - px(4), t - px(4), right + px(4), b + px(2)],
+                    px(8),
+                    p.selected_band(),
+                );
+                pic.rect(
+                    [left - px(4), t + px(3), left - px(1), b - px(5)],
+                    px(1),
+                    p.accent,
+                );
+                let mut x = left + px(10);
+                for (i, span) in spans.iter().enumerate() {
+                    let rate = i == 0;
+                    let time = i > 0 && i + 1 == spans.len() && span.tone == Tone::Value;
+                    let font = if rate {
+                        Font(Bold, px(36))
+                    } else if time {
+                        Font(Bold, px(20))
+                    } else {
+                        body
+                    };
+                    let ink = if time { p.fg } else { tone(span.tone) };
+                    font.draw(
+                        &mut pic,
+                        &span.text,
+                        [x, right - px(8), if rate { mid } else { mid + px(5) }],
+                        if time { Right } else { Left },
+                        ink,
+                    );
+                    x += font.width(&span.text) + px(8);
+                }
+            }
+            Band::Progress => {
+                if let [name, count] = spans.as_slice() {
+                    let x = right
+                        .saturating_sub(label.width(&count.text) + px(22))
+                        .max(left);
+                    Font(Bold, px(20)).draw(&mut pic, &name.text, [left, x, mid], Left, p.fg);
+                    pic.rect([x, t + px(6), right, b - px(6)], px(6), p.selected_band());
+                    label.draw(&mut pic, &count.text, [x, right, mid], Center, p.accent);
+                }
+            }
+            Band::Plain => {
+                for (i, span) in spans.iter().enumerate() {
+                    let last = i > 0 && i + 1 == spans.len();
+                    let font = if last { label } else { body };
+                    let mut x = if last { left } else { edge(span.column) };
+                    let end = spans.get(i + 1).map_or(right, |next| {
+                        right.saturating_sub(label.width(&next.text) + px(8))
+                    });
+                    // A swatch keeps the pool/graph association without
+                    // using bright graph colours as text on light themes.
+                    let ink = match span.tone {
+                        Tone::Value if last => p.fg,
+                        Tone::Rgb(colour) if !last => {
+                            pic.rect([x, mid - px(4), x + px(8), mid + px(4)], px(2), colour);
+                            x += px(14);
+                            p.fg_muted
+                        }
+                        other => tone(other),
+                    };
+                    font.draw(
+                        &mut pic,
+                        &span.text,
+                        [x, end, mid],
+                        if last { Right } else { Left },
+                        ink,
+                    );
+                }
+            }
+            Band::Bars(bars) => {
+                let base = y + rh - 1;
+                pic.rect([left, px(base), right, b], 0, p.border);
+                let shown = bars.len().min(((w - 2 * look.margin) / 3) as usize);
+                let mut x = w - look.margin - shown as u32 * 3;
+                for &(tall, ink) in &bars[bars.len() - shown..] {
+                    let bar = (u32::from(tall) * (rh - 2) / 255).max(u32::from(tall > 0));
+                    pic.rect([px(x), px(base - bar), px(x + 2), px(base)], 0, tone(ink));
+                    x += 3;
+                }
+            }
+            Band::Meter { parts, mark, thick } => {
+                let a = px(y + 1);
+                let z = px(y + 1 + u32::from(*thick)).max(a + 1);
+                let radius = if *thick > 4 { px(4) } else { 0 };
+                pic.rect([left, a, right, z], radius, p.border_strong);
+                let along =
+                    |at: u64| left + (at * u64::from(right - left) / u64::from(u16::MAX)) as u32;
+                let mut at = 0;
+                for &(len, ink) in parts {
+                    let next = (at + u64::from(len)).min(u64::from(u16::MAX));
+                    pic.rect([along(at), a, along(next), z], radius, ink);
+                    at = next;
+                }
+                if let Some(mark) = mark {
+                    let x = along(u64::from(*mark)).min(right - one);
+                    pic.rect([x, t, x + one, b], 0, p.fg);
+                }
+            }
+        }
+        y += rh;
+    }
+    pic
+}

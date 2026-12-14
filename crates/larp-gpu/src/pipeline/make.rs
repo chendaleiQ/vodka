@@ -2069,14 +2069,14 @@ fn progress_panel(made: u64, of: u64, pressure: Option<Pressure>) -> crate::over
         columns: COLUMNS,
         rows: vec![
             Row {
-                band: Band::Plain,
+                band: Band::Progress,
                 spans: vec![
                     Span { column: 0, text: "Compiling pipelines".into(), tone: Tone::Text },
                     Span { column: COLUMNS - count.len() as u16, text: count, tone: Tone::Value },
                 ],
             },
             Row {
-                band: Band::Meter { parts: vec![(filled, crate::overlay::accent_rgb())], mark: None, thick: 4 },
+                band: Band::Meter { parts: vec![(filled, crate::overlay::accent_rgb())], mark: None, thick: 7 },
                 spans: Vec::new(),
             },
         ],
@@ -2092,7 +2092,7 @@ fn progress_panel(made: u64, of: u64, pressure: Option<Pressure>) -> crate::over
             spans: vec![Span {
                 column: 0,
                 text: format!("Low {resource} - up to {slots} {workers}"),
-                tone: Tone::Value,
+                tone: Tone::Later,
             }],
         });
     }
@@ -3995,6 +3995,8 @@ mod tests {
         ] {
             assert!(queue.pause_for_memory(2, || Some((commit << 20, phys << 20))));
             let panel = progress_panel(17, 42, queue.pressure(8));
+            assert_eq!(panel.rows[0].band, crate::overlay::Band::Progress);
+            assert_eq!(panel.rows[2].spans[0].tone, crate::overlay::Tone::Later);
             assert_eq!(panel.rows[2].spans[0].text, message);
             assert!(message.len() <= usize::from(panel.columns));
             assert_eq!(queue.pressure(1), None);

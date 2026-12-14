@@ -16,6 +16,8 @@
 //! uploaded by its own worker, so a present only records the copy.
 
 mod font;
+mod paint;
+use paint::raster;
 pub mod perf;
 
 use std::sync::{Mutex, OnceLock};
@@ -45,8 +47,12 @@ pub enum Band {
     Plain,
     /// The panel's title row.
     Title,
-    /// The row the cursor is on.
-    Selected,
+    /// A setting's name, value control and effective time.
+    Setting { selected: bool, editing: bool, toggle: Option<bool> },
+    /// Key/action pairs at the bottom of the settings window.
+    Hints,
+    /// Shader compilation banner heading and right-aligned count.
+    Progress,
     /// A menu row with an inline track between two grid columns. The mark
     /// is in 65,535ths of the track.
     Slider { selected: bool, start: u16, end: u16, mark: u16 },
@@ -56,9 +62,7 @@ pub enum Band {
     /// the right margin: each bar's height (255 the row's) and colour.
     /// Its spans are not drawn.
     Bars(Vec<(u8, Tone)>),
-    /// A row of two lines' height whose first span is drawn at twice the
-    /// size (each of its characters takes two columns); the other spans
-    /// stand on its baseline.
+    /// Performance card with the frame rate and frame time.
     Head,
     /// A thin bar across the row, `thick` pixels high before scaling, a
     /// pixel below the row's top: a dim track, the parts laid on it from
@@ -190,14 +194,12 @@ pub(crate) fn shown() -> bool {
     SHOWN.load(Ordering::Acquire)
 }
 
-/// A cell of the grid before scaling: the smoothed glyph (10 x 18) and a
-/// pixel of space on either side and below it.
+/// Logical grid shared by F10 control placement and mouse hit testing.
 const CELL_W: u32 = 12;
-const GLYPH_H: u32 = 18;
 /// Rows' heights before scaling, and the panel's margin.
-const ROW_H: u32 = 26;
-const TITLE_H: u32 = 34;
-const RULE_H: u32 = 12;
+const ROW_H: u32 = 31;
+const TITLE_H: u32 = 56;
+const RULE_H: u32 = 9;
 const MARGIN: u32 = 20;
 
 /// How a panel is drawn: the scale of its pixels, and its spacing before
@@ -210,19 +212,19 @@ struct Look {
     margin: u32,
     /// A plain row's height.
     row: u32,
-    /// A line around the panel.
-    border: bool,
+    /// A setting or slider row, shared by painting and pointer hit testing.
+    setting: u32,
 }
 
 impl Look {
     /// The settings menu's, at a whole scale.
     fn menu(scale: u32) -> Look {
-        Look { scale: scale as f32, margin: MARGIN, row: ROW_H, border: true }
+        Look { scale: scale as f32, margin: MARGIN, row: 22, setting: ROW_H }
     }
 
     /// The corner and top banner panels: closer set, with a crisp launcher card border.
     fn corner(scale: f32) -> Look {
-        Look { scale, margin: 12, row: 22, border: true }
+        Look { scale, margin: 12, row: 22, setting: ROW_H }
     }
 
     /// A length before scaling, in the picture's pixels.
@@ -236,20 +238,21 @@ impl Look {
 /// design tokens (`launcher/src/theme.css`), defaulting to **Ember** (dark
 /// volcanic charcoal & orange) and overridable via `LARP_OVERLAY_THEME`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct OverlayPalette {
-    bg: [u8; 3],
-    bg_elevated: [u8; 3],
-    surface: [u8; 3],
-    surface_hover: [u8; 3],
-    border: [u8; 3],
-    border_strong: [u8; 3],
-    fg: [u8; 3],
-    fg_muted: [u8; 3],
-    fg_subtle: [u8; 3],
-    accent: [u8; 3],
-    ok: [u8; 3],
-    warn: [u8; 3],
-    danger: [u8; 3],
+pub struct OverlayPalette {
+    pub bg: [u8; 3],
+    pub bg_elevated: [u8; 3],
+    pub surface: [u8; 3],
+    pub surface_hover: [u8; 3],
+    pub border: [u8; 3],
+    pub border_strong: [u8; 3],
+    pub fg: [u8; 3],
+    pub fg_muted: [u8; 3],
+    pub fg_subtle: [u8; 3],
+    pub accent: [u8; 3],
+    pub accent_fg: [u8; 3],
+    pub ok: [u8; 3],
+    pub warn: [u8; 3],
+    pub danger: [u8; 3],
 }
 
 fn blend(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
@@ -258,7 +261,7 @@ fn blend(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
 
 fn parse_hex_rgb(value: &str) -> Option<[u8; 3]> {
     let hex = value.trim().strip_prefix('#').unwrap_or(value.trim());
-    if hex.len() != 6 {
+    if hex.len() != 6 || !hex.is_ascii() {
         return None;
     }
     let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
@@ -279,6 +282,7 @@ impl OverlayPalette {
         fg_muted: [0xa8, 0x9f, 0x96],
         fg_subtle: [0x73, 0x6a, 0x62],
         accent: [0xf9, 0x73, 0x16],
+        accent_fg: [0x14, 0x09, 0x00],
         ok: [0x4a, 0xde, 0x80],
         warn: [0xfb, 0xbf, 0x24],
         danger: [0xf8, 0x71, 0x71],
@@ -295,6 +299,7 @@ impl OverlayPalette {
         fg_muted: [0xa3, 0xa3, 0xa3],
         fg_subtle: [0x6e, 0x6e, 0x6e],
         accent: [0xf5, 0xf5, 0xf5],
+        accent_fg: [0x0c, 0x0c, 0x0c],
         ok: [0x7f, 0xa6, 0x8a],
         warn: [0xbf, 0xa0, 0x6c],
         danger: [0xbf, 0x75, 0x75],
@@ -311,6 +316,7 @@ impl OverlayPalette {
         fg_muted: [0x52, 0x50, 0x4c],
         fg_subtle: [0x82, 0x7f, 0x78],
         accent: [0x14, 0x14, 0x13],
+        accent_fg: [0xfd, 0xfd, 0xfc],
         ok: [0x3f, 0x6b, 0x4b],
         warn: [0x8f, 0x6c, 0x2e],
         danger: [0x94, 0x3d, 0x3d],
@@ -327,6 +333,7 @@ impl OverlayPalette {
         fg_muted: [0xa1, 0xa1, 0xaa],
         fg_subtle: [0x71, 0x71, 0x7a],
         accent: [0xf4, 0xf4, 0xf6],
+        accent_fg: [0x18, 0x18, 0x1b],
         ok: [0x7e, 0xa6, 0x8d],
         warn: [0xc2, 0xa4, 0x6e],
         danger: [0xc2, 0x78, 0x7c],
@@ -343,6 +350,7 @@ impl OverlayPalette {
         fg_muted: [0x4a, 0x4a, 0x48],
         fg_subtle: [0x72, 0x72, 0x6f],
         accent: [0x1a, 0x1a, 0x1a],
+        accent_fg: [0xf5, 0xf5, 0xf3],
         ok: [0x38, 0x61, 0x44],
         warn: [0x87, 0x64, 0x28],
         danger: [0x8c, 0x38, 0x38],
@@ -359,6 +367,7 @@ impl OverlayPalette {
         fg_muted: [0xc2, 0xc2, 0xc2],
         fg_subtle: [0x80, 0x80, 0x80],
         accent: [0xff, 0xff, 0xff],
+        accent_fg: [0x00, 0x00, 0x00],
         ok: [0xff, 0xff, 0xff],
         warn: [0xb8, 0xb8, 0xb8],
         danger: [0xff, 0xff, 0xff],
@@ -398,6 +407,7 @@ impl OverlayPalette {
                     "fg-muted" => p.fg_muted = rgb,
                     "fg-subtle" => p.fg_subtle = rgb,
                     "accent" => p.accent = rgb,
+                    "accent-fg" => p.accent_fg = rgb,
                     "ok" => p.ok = rgb,
                     "warn" => p.warn = rgb,
                     "danger" => p.danger = rgb,
@@ -411,7 +421,11 @@ impl OverlayPalette {
     }
 
     fn selected_band(&self) -> [u8; 3] {
-        blend(self.surface, self.accent, 0.20)
+        blend(self.page(), self.accent, 0.12)
+    }
+
+    fn page(&self) -> [u8; 3] {
+        blend(self.bg_elevated, self.surface, 0.18)
     }
 
     fn text(&self) -> [u8; 3] {
@@ -419,7 +433,8 @@ impl OverlayPalette {
     }
 }
 
-fn palette() -> &'static OverlayPalette {
+/// The launcher's active theme, shared with native host dialogs.
+pub fn palette() -> &'static OverlayPalette {
     static PALETTE: OnceLock<OverlayPalette> = OnceLock::new();
     PALETTE.get_or_init(|| {
         std::env::var("LARP_OVERLAY_THEME")
@@ -468,9 +483,12 @@ fn row_height(band: &Band, look: &Look) -> u32 {
     match band {
         Band::Title => TITLE_H,
         Band::Rule => RULE_H,
-        Band::Bars(_) | Band::Head => 2 * look.row,
+        Band::Bars(_) => 2 * look.row,
+        Band::Head => 2 * look.row + 8,
         Band::Meter { thick, .. } => u32::from(*thick) + 3,
-        Band::Plain | Band::Selected | Band::Slider { .. } => look.row,
+        Band::Setting { .. } | Band::Slider { .. } => look.setting,
+        Band::Plain => look.row,
+        Band::Hints | Band::Progress => 40,
     }
 }
 
@@ -487,15 +505,16 @@ fn size(panel: &Panel, look: &Look) -> (u32, u32) {
     (width, height)
 }
 
-/// The largest whole scale at which the menu's panel fits the output, from
-/// one for each 1080 rows of it; 0 if it does not fit at 1.
-fn scale(panel: &Panel, width: u32, height: u32) -> u32 {
+/// Keep the original whole scaling, with closer rows for short windows
+/// that could fit the previous menu (including a 640px high back buffer).
+fn menu_look(panel: &Panel, width: u32, height: u32) -> Option<Look> {
     let (w, h) = size(panel, &Look::menu(1));
-    let mut s = (height / 1080).max(1);
-    while s > 0 && (w * s > width || h * s > height) {
-        s -= 1;
+    let scale = (height / 1080).max(1).min(width / w).min(height / h);
+    if scale > 0 {
+        return Some(Look::menu(scale));
     }
-    s
+    let compact = Look { row: 21, setting: 26, ..Look::menu(1) };
+    (w <= width && size(panel, &compact).1 <= height).then_some(compact)
 }
 
 /// The pointer's fractional column on the settings slider row. During a
@@ -511,11 +530,8 @@ pub fn menu_slider_column(output: (u32, u32), cursor: [f32; 2], dragging: bool) 
 }
 
 fn slider_column(panel: &Panel, (width, height): (u32, u32), [x, y]: [f32; 2], dragging: bool) -> Option<f32> {
-    let s = scale(panel, width, height);
-    if s == 0 {
-        return None;
-    }
-    let look = Look::menu(s);
+    let look = menu_look(panel, width, height)?;
+    let s = look.scale as u32;
     let (w, h) = size(panel, &look);
     let local = |v: f32, output, extent| (v * output as f32 - ((output - extent * s) / 2) as f32) / s as f32;
     let y = local(y, height, h);
@@ -535,170 +551,6 @@ pub(crate) struct Picture {
     pub(crate) width: u32,
     pub(crate) height: u32,
     pub(crate) pixels: Vec<[u8; 3]>,
-}
-
-/// Draws `panel` as `look` has it. An edge is its place before scaling
-/// times the look's scale, rounded to a pixel. A glyph's pixels are laid
-/// over the picture by how much of each of the picture's they cover, so
-/// text keeps its shape at a scale that is not whole; at a whole scale
-/// every pixel is covered wholly or not at all.
-fn raster(panel: &Panel, look: Look) -> Picture {
-    let p = palette();
-    let (w, h) = size(panel, &look);
-    let px = |v: u32| look.px(v);
-    let (width, height) = (px(w).max(1), px(h).max(1));
-    let one = px(1).max(1);
-    let mut pixels = vec![p.bg; (width * height) as usize];
-    let mut fill = |x0: u32, y0: u32, x1: u32, y1: u32, colour: [u8; 3]| {
-        let (x0, x1) = (x0.min(width), x1.min(width));
-        for y in y0..y1.min(height) {
-            let row = (y * width) as usize;
-            if x0 < x1 {
-                pixels[row + x0 as usize..row + x1 as usize].fill(colour);
-            }
-        }
-    };
-    if look.border {
-        fill(0, 0, width, one, p.border_strong);
-        fill(0, height - one, width, height, p.border_strong);
-        fill(0, 0, one, height, p.border_strong);
-        fill(width - one, 0, width, height, p.border_strong);
-    }
-    let mut y = top(panel, &look);
-    // Text, drawn once the bands are down: column, top before scaling, the
-    // glyphs' size (1, or 2 for a head row's first span), text, colour.
-    let mut texts: Vec<(u32, u32, u32, &str, [u8; 3])> = Vec::new();
-    for row in &panel.rows {
-        let rh = row_height(&row.band, &look);
-        let (y0, y1) = (px(y), px(y + rh));
-        match &row.band {
-            Band::Title => {
-                fill(one, y0, width - one, y1, p.bg_elevated);
-                fill(one, y1.saturating_sub(one), width - one, y1, p.border);
-            }
-            Band::Selected | Band::Slider { selected: true, .. } => {
-                let left = px(look.margin / 2);
-                let right = width.saturating_sub(left);
-                fill(left, y0, right, y1, p.selected_band());
-                fill(left, y0, left + px(3).max(1), y1, p.accent);
-            }
-            Band::Rule => {
-                let line = px(y + rh / 2);
-                fill(px(look.margin), line, width - px(look.margin), line + one, p.border);
-            }
-            Band::Bars(bars) => {
-                // A baseline, and the bars standing on it in slots of three
-                // (two of bar, one of gap) before scaling.
-                let (left, right) = (look.margin, w - look.margin);
-                let base = y + rh - 1;
-                fill(px(left), px(base), px(right), y1, p.border);
-                let shown = bars.len().min(((right - left) / 3) as usize);
-                let mut x = right - shown as u32 * 3;
-                for &(tall, tone_of) in &bars[bars.len() - shown..] {
-                    let bar = (u32::from(tall) * (rh - 2) / 255).max(u32::from(tall > 0));
-                    fill(px(x), px(base - bar), px(x + 2), px(base), tone(tone_of));
-                    x += 3;
-                }
-                y += rh;
-                continue;
-            }
-            Band::Meter { parts, mark, thick } => {
-                let (left, right) = (px(look.margin), px(w - look.margin));
-                let (top, bottom) = (px(y + 1), px(y + 1 + u32::from(*thick)));
-                let bottom = bottom.max(top + 1);
-                fill(left, top, right, bottom, p.surface);
-                let along = |at: u64| left + (at * u64::from(right - left) / u64::from(u16::MAX)) as u32;
-                let mut at = 0u64;
-                for &(len, colour) in parts {
-                    let next = (at + u64::from(len)).min(u64::from(u16::MAX));
-                    fill(along(at), top, along(next), bottom, colour);
-                    at = next;
-                }
-                if let Some(mark) = mark {
-                    let x = along(u64::from(*mark)).min(right - one);
-                    fill(x, y0, x + one, y1, p.fg);
-                }
-                y += rh;
-                continue;
-            }
-            Band::Plain | Band::Head | Band::Slider { selected: false, .. } => {}
-        }
-        if let Band::Slider { start, end, mark, .. } = row.band {
-            let edge = |col| px(look.margin + u32::from(col) * CELL_W);
-            let (left, right) = (edge(start), edge(end));
-            let mid = y + rh / 2;
-            fill(left, px(mid - 2), right, px(mid + 2), p.border_strong);
-            let x = left + (u64::from(right.saturating_sub(left)) * u64::from(mark) / u64::from(u16::MAX)) as u32;
-            fill(left, px(mid - 2), x, px(mid + 2), p.accent);
-            fill(x.saturating_sub(px(3)), px(mid - 8), x + px(3), px(mid + 8), p.fg);
-        }
-        // Glyphs sit in the middle of their row. In a head row the first
-        // span's are twice the size and the others stand on its baseline (a
-        // glyph's is 14 of its 18 rows down).
-        let head = row.band == Band::Head;
-        let first = y + rh.saturating_sub(GLYPH_H * if head { 2 } else { 1 }) / 2;
-        for (n, span) in row.spans.iter().enumerate() {
-            let (big, at) = match (head, n) {
-                (true, 0) => (2, first),
-                (true, _) => (1, first + 14),
-                (false, _) => (1, first),
-            };
-            texts.push((u32::from(span.column), at, big, span.text.as_str(), tone(span.tone)));
-        }
-        y += rh;
-    }
-    if look.border {
-        let stripe = px(2).max(1);
-        fill(one, one, width.saturating_sub(one), (one + stripe).min(height), p.accent);
-    }
-    for (column, top, big, text, colour) in texts {
-        for (i, c) in text.chars().enumerate() {
-            let column = column + i as u32 * big;
-            if column + big > u32::from(panel.columns) {
-                break;
-            }
-            if c == ' ' {
-                continue;
-            }
-            let glyph = font::glyph(c);
-            let left = look.margin + column * CELL_W + big;
-            // The picture's pixels for one of the glyph's.
-            let k = look.scale * big as f32;
-            let (x0, y0) = (px(left), px(top));
-            // Sampling below uses the rounded origin. Rounding the far
-            // edge separately can lose the final partial column or row.
-            let x1 = (x0 + (glyph[0].len() as f32 * k).ceil() as u32).min(width);
-            let y1 = (y0 + (GLYPH_H as f32 * k).ceil() as u32).min(height);
-            for y in y0..y1 {
-                let (v0, v1) = ((y - y0) as f32 / k, (y + 1 - y0) as f32 / k);
-                for x in x0..x1 {
-                    let (u0, u1) = ((x - x0) as f32 / k, (x + 1 - x0) as f32 / k);
-                    let mut cover = 0.0f32;
-                    for gy in (v0 as usize)..glyph.len().min(v1.ceil() as usize) {
-                        let tall = v1.min(gy as f32 + 1.0) - v0.max(gy as f32);
-                        for gx in (u0 as usize)..glyph[gy].len().min(u1.ceil() as usize) {
-                            if glyph[gy][gx] {
-                                cover += tall * (u1.min(gx as f32 + 1.0) - u0.max(gx as f32));
-                            }
-                        }
-                    }
-                    let cover = (cover / ((u1 - u0) * (v1 - v0))).clamp(0.0, 1.0);
-                    if cover > 0.0 {
-                        let at = (y * width + x) as usize;
-                        let under = pixels[at];
-                        pixels[at] = std::array::from_fn(|n| {
-                            (f32::from(under[n]) + (f32::from(colour[n]) - f32::from(under[n])) * cover).round() as u8
-                        });
-                    }
-                }
-            }
-        }
-    }
-    Picture {
-        width,
-        height,
-        pixels,
-    }
 }
 
 /// How a back buffer's texel is laid out.
@@ -803,7 +655,7 @@ mod copy {
     use windows::Win32::Graphics::Direct3D12::*;
     use windows::Win32::Graphics::Dxgi::Common::*;
 
-    use super::{Look, PLACES, Panel, Picture, Place, SLOTS, Texel, changed_panel, encode, perf, raster, scale, size};
+    use super::{Look, PLACES, Panel, Picture, Place, SLOTS, Texel, changed_panel, encode, perf, raster, menu_look, size};
 
     /// A place's drawn panel: an upload buffer laid out as a texture of the
     /// back buffer's format, for one output, and the number of the panel in
@@ -979,10 +831,7 @@ mod copy {
         }
         let d = drawn.get_or_insert_with(|| Drawn { output, panel: None, number: 0 });
         let look_of = |panel: &Panel| match place {
-            Place::Middle => {
-                let s = scale(panel, width, height);
-                (s > 0).then(|| Look::menu(s))
-            }
+            Place::Middle => menu_look(panel, width, height),
             Place::Corner | Place::Top => corner_look(panel, output),
         };
         if let Some((number, panel)) = changed_panel(place, d.number) {
@@ -1109,7 +958,7 @@ mod theme_tests {
         let blank = raster(&panel, look);
         panel.rows[0].spans.push(Span { column: 2, text: "H".into(), tone: Tone::Text });
         let image = raster(&panel, look);
-        let x = look.px(look.margin + 2 * CELL_W + 1) + 5;
+        let x = look.px(look.margin + 2 * CELL_W) + 5;
         assert!((0..image.height).any(|y| {
             let i = (y * image.width + x) as usize;
             image.pixels[i] != blank.pixels[i]
@@ -1131,8 +980,9 @@ mod theme_tests {
         };
         for (width, height) in [(1280, 720), (1920, 1080), (3840, 2160), (3440, 1440)] {
             let output = (width, height);
-            let s = scale(&panel, width, height);
-            let image = raster(&panel, Look::menu(s));
+            let look = menu_look(&panel, width, height).unwrap();
+            let s = look.scale as u32;
+            let image = raster(&panel, look);
             let x = (MARGIN + 57 * CELL_W) * s;
             let y = (1 + TITLE_H + RULE_H + ROW_H / 2) * s;
             assert_eq!(image.pixels[(y * image.width + x) as usize], palette().fg);
@@ -1147,13 +997,75 @@ mod theme_tests {
     }
 
     #[test]
+    fn full_menu_fits_720p_and_switch_respects_the_accent_foreground() {
+        let row = |band| Row { band, spans: vec![] };
+        let mut rows = vec![row(Band::Title), row(Band::Plain), row(Band::Rule)];
+        let setting = Row {
+            band: Band::Setting { selected: true, editing: false, toggle: Some(true) },
+            spans: vec![
+                Span { column: 2, text: "First-person view".into(), tone: Tone::Heading },
+                Span { column: 34, text: "default (on)".into(), tone: Tone::Value },
+                Span { column: 60, text: "now".into(), tone: Tone::Now },
+            ],
+        };
+        rows.push(setting);
+        rows.extend(vec![row(Band::Setting { selected: false, editing: false, toggle: None }); 13]);
+        rows.push(row(Band::Rule));
+        rows.extend(vec![row(Band::Plain); 5]);
+        rows.extend([row(Band::Rule), row(Band::Hints)]);
+        let panel = Panel { columns: 76, rows };
+        assert_eq!(menu_look(&panel, 1280, 720), Some(Look::menu(1)));
+        let compact = menu_look(&panel, 1024, 640).unwrap();
+        assert!(raster(&panel, compact).height <= 640);
+        assert_eq!(menu_look(&panel, 1024, 600), None);
+        let image = raster(&panel, Look::menu(1));
+        let y = 1 + TITLE_H + Look::menu(1).row + RULE_H + ROW_H / 2;
+        let x = MARGIN + 34 * CELL_W;
+        let pixel = |offset| image.pixels[(y * image.width + x + offset) as usize];
+        assert_eq!(pixel(12u32), palette().accent);
+        assert_eq!(pixel(30u32), palette().accent_fg);
+    }
+
+    #[test]
+    fn frame_rate_card_and_pipeline_meter_survive_fractional_scale() {
+        let span = |text: &str, tone| Span { column: 0, text: text.to_owned(), tone };
+        let hud = Panel {
+            columns: 30,
+            rows: vec![Row {
+                band: Band::Head,
+                spans: vec![span("120", Tone::Heading), span("fps", Tone::Dim), span("8.3 ms", Tone::Value)],
+            }],
+        };
+        let banner = Panel {
+            columns: 40,
+            rows: vec![
+                Row { band: Band::Progress, spans: vec![span("Compiling pipelines", Tone::Text), span("1 / 2", Tone::Value)] },
+                Row { band: Band::Meter { parts: vec![(32768, palette().accent)], thick: 7, mark: None }, spans: vec![] },
+                Row { band: Band::Plain, spans: vec![span("Low available RAM - up to 2 workers", Tone::Later)] },
+            ],
+        };
+        for scale in [0.5, 0.5625, 0.75, 1.125, 1.5, 4.0] {
+            let look = Look::corner(scale);
+            let frame = raster(&hud, look);
+            assert!(frame.pixels.contains(&palette().selected_band()));
+            let image = raster(&banner, look);
+            let y = look.px(look.margin + 44);
+            let pixel = |x| image.pixels[(y * image.width + x) as usize];
+            assert_eq!(pixel(image.width / 4), palette().accent);
+            assert_eq!(pixel(3 * image.width / 4), palette().border_strong);
+        }
+    }
+
+    #[test]
     fn overlay_palette_parses_presets_and_token_overrides() {
         assert_eq!(OverlayPalette::parse("ember"), OverlayPalette::EMBER);
         assert_eq!(OverlayPalette::parse("paper"), OverlayPalette::PAPER);
         assert_eq!(OverlayPalette::parse("ink"), OverlayPalette::INK);
         assert_eq!(OverlayPalette::parse("unknown"), OverlayPalette::EMBER);
 
-        let custom = OverlayPalette::parse("obsidian;accent=#ff5500;bg=#101010;ok=#00ff88");
+        let custom = OverlayPalette::parse("obsidian;accent=#ff5500;accent-fg=#101112;bg=#101010;ok=#00ff88");
+        assert_eq!(custom.accent_fg, [0x10, 0x11, 0x12]);
+        assert_eq!(OverlayPalette::parse("paper;fg=错误"), OverlayPalette::PAPER);
         assert_eq!(custom.bg, [0x10, 0x10, 0x10]);
         assert_eq!(custom.accent, [0xff, 0x55, 0x00]);
         assert_eq!(custom.ok, [0x00, 0xff, 0x88]);
