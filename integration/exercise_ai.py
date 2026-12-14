@@ -44,7 +44,7 @@ def exercise(client, plugin=None):
             snapshot(plugin, pin['kerosene'])
         new = work / 'new'
         shutil.copytree(plugin, new, ignore=shutil.ignore_patterns('.git'))
-        # Upstream edited the fallback color on the same line as our theme.
+        # Upstream edited the original input box next to the launcher version.
         edit(new / 'src/ui.cpp', '0x0B0814FA', '0x110000FF')
         source = 'Show %d cached items'
         key = ai_locales.text_key(source)
@@ -90,8 +90,11 @@ def exercise(client, plugin=None):
         if '"ci_demo" =>' not in (root / ai_overlay.ZH).read_text() or '"Frame delay" =>' not in (root / ai_overlay.PERF).read_text():
             raise RuntimeError('Missing F9 or F10 translation')
         git(new, 'apply', '--ignore-space-change', str(root / 'integration/kerosene.patch'))
-        if 'launcher ? th::Panel : 0x110000FF' not in (new / 'src/ui.cpp').read_text():
-            raise RuntimeError('Lost the integrated Kerosene theme')
+        menu = (new / 'src/ui.cpp').read_text()
+        box = menu.split('if (g_text.active && launcher) {', 1)[-1].split('} else if (g_text.active) {', 1)
+        if (len(box) != 2 or 'radius(8), th::Panel)' not in box[0]
+                or 'rect(bx, by, bw, bh, 0x110000FF)' not in box[1]):
+            raise RuntimeError('Lost the integrated theme or the upstream input color')
         subprocess.run([sys.executable, '-I', '-B', root / BAKER, '--check'], check=True)
         print('Verified launcher, F4, F9, F10, glyphs, theme, conflict resolution and patch replay. No publication.')
 

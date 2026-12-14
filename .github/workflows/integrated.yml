@@ -210,6 +210,6 @@ jobs:
           printf '%s\n\n%s\n\n%s\n' \
             "Windows x64 · VODKA $CORE + Kerosene $PLUGIN · 离线模式" \
             '下载 VODKA-Setup.exe，关闭游戏和启动器后安装。后续用启动器检查更新。请自备游戏文件。在「设置 → 游戏与路径 → 启动器语言」选择简体中文后重启游戏。' \
-            'F4 打开扩展菜单，F7 切换第一人称，F9 显示性能面板，F10 打开设置。方向键上下选择、左右调节，回车确认，Esc 或退格返回，F10 用 Tab 换页。整合版由社区维护，包含 KLVS and Z-ROX 的研究成果。' > "$RUNNER_TEMP/notes"
+            'F4 打开扩展菜单，F7 切换第一人称，F9 显示性能面板，F10 打开设置。F4 默认主题和 F10 上下选行，回车切换开关，左右预览数值，回车保存。Esc 或退格先取消预览，再返回。改键时 Esc 取消，Delete 清除。F10 用 Tab 换页。整合版由社区维护，包含 KLVS and Z-ROX 的研究成果。' > "$RUNNER_TEMP/notes"
           gh release create "$TAG" VODKA-Setup.exe vodka-win64.zip SHA256SUMS.txt Kerosene-source.zip \
             --verify-tag --latest --title "VODKA + Kerosene $TAG" --notes-file "$RUNNER_TEMP/notes"
