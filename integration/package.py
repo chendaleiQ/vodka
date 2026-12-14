@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import subprocess
 import tempfile
@@ -65,7 +66,9 @@ def inputs(src, archive, pin):
     require(plugin.startswith(b'MZ') and all(i not in plugin for i in (b'SendInput', b'PrintWindow', b'StretchBlt')),
             'Expected Kerosene release build without the developer lab')
     parts = {'mods/ViceHook.dll': vicehook(archive, pin['sha256']), 'mods/Kerosene.asi': plugin,
-             'licenses/Archivo-OFL.txt': (ROOT / 'launcher/src/fonts/OFL.txt').read_bytes()}
+             'licenses/Archivo-OFL.txt': (ROOT / 'launcher/src/fonts/OFL.txt').read_bytes()
+             + b'\n\nNoto Sans SC (embedded glyphs)\n'
+             + (ROOT / 'crates/larp-gpu/src/overlay/NotoSansSC-OFL.txt').read_bytes()}
     for name, rel in NOTICES.items():
         parts['licenses/' + name] = (src / rel).read_bytes()
     for path in (src / 'data').rglob('*'):
@@ -76,6 +79,9 @@ def inputs(src, archive, pin):
             parts['mods/Kerosene/' + name] = path.read_bytes()
     require(all('mods/Kerosene/' + name in parts for name in DATA | {'locales/en-US.ini', 'locales/zh-CN.ini'}),
             'Missing required Kerosene data')
+    merge = runpy.run_path(str(ROOT / 'integration/kerosene-zh.py'))['merge']
+    zh = 'mods/Kerosene/locales/zh-CN.ini'
+    parts[zh] = merge(parts['mods/Kerosene/locales/en-US.ini'], parts[zh])
     return parts
 
 
@@ -144,7 +150,11 @@ def main():
             root = args.source / name
             for path in sorted(root.rglob('*')) if root.is_dir() else [root]:
                 if path.is_file() and not path.is_symlink():
-                    z.write(path, path.relative_to(args.source).as_posix())
+                    rel = path.relative_to(args.source).as_posix()
+                    if rel == 'data/locales/zh-CN.ini':
+                        z.writestr(rel, parts['mods/Kerosene/locales/zh-CN.ini'])
+                    else:
+                        z.write(path, rel)
     (out / 'SHA256SUMS.txt').write_text(''.join(f'{digest(out / n)}  {n}\n' for n in (NAME, SETUP, SOURCE)),
                                       encoding='ascii')
     print(f'Packaged {len(names)} files, including {len(parts)} integration files')

@@ -1,6 +1,12 @@
 # Windows 整合版维护
 
-[upstreams.json](upstreams.json) 记录两个提交、Kerosene 发布包的 SHA-256 和整合版版本。启动器与运行时继续使用 VODKA 的构建编号。Kerosene 的 Git 补丁在编译前应用，保留它的原生绘制和键盘、手柄输入。VODKA 主题读取启动器的六套预设和自定义颜色。F9 和 F10 使用 Archivo 字形，Kerosene 使用 ViceHook 提供的文字绘制。首次启动后，Kerosene 的独立语言与外观选择优先于默认设置。
+[upstreams.json](upstreams.json) 记录两个提交、Kerosene 发布包的 SHA-256 和整合版版本。启动器与运行时继续使用 VODKA 的构建编号。Kerosene 的 Git 补丁在编译前应用，保留它的原生绘制和键盘、手柄输入。VODKA 主题读取启动器的六套预设和自定义颜色。启动器与游戏界面优先使用 Segoe UI 和 Windows 中文字体。F4 由 ViceHook 排版，F9 和 F10 通过 Windows GDI 读取字形并缓存，缺字时使用内置的 Archivo 和 Noto Sans SC。VODKA 标识保留 Archivo 斜体。各面板按可用空间和 DPI 缩放。
+
+## 简中维护
+
+从启动器进入游戏时，F9、F10 和编译提示读取启动器语言。F4 首次会读取相同语言，旧版自动保存的英语在启动器明确选择简体中文时会迁移。用户在 F4 里手动选过语言后以该选择为准。安装向导根据 Windows 界面语言选择简体中文或英语。
+
+[kerosene-zh.ini](kerosene-zh.ini) 补充上游语言表中缺失的文本，保留模型编号和文件名。更新时测试逐项比较英文界面键和格式占位符。运行包和随附源码使用同一份合并结果。更改 F9 或 F10 文案后，运行 `python -B crates/larp-gpu/src/overlay/bake_chinese.py --check` 验证字形覆盖。新增字形需要用脚本说明中的字体文件、Pillow 和 fonttools 运行 `--font 字体文件路径` 并提交生成的字形表。
 
 ## 更新流程
 
@@ -33,4 +39,4 @@ python -B integration/package.py $src "$dir/larp.zip"
 
 ## 许可与来源
 
-本分叉保留 [VODKA 的 GPL-3.0-or-later](../LICENSE)，对应源码位于每次发布的 Git 标签。基于 MIT 的 Kerosene 的修改源码和构建脚本附在 Kerosene-source.zip，原始项目由 ACDevkit 维护。ViceHook 取自该版本的 larp 包。安装目录下的 licenses 文件夹包含 Kerosene、ViceHook、Archivo 的许可和第三方说明。感谢 KLVS and Z-ROX 的研究成果，完整署名见 THIRD-PARTY.txt。项目与游戏发行商无隶属关系。
+本分叉保留 [VODKA 的 GPL-3.0-or-later](../LICENSE)，对应源码位于每次发布的 Git 标签。基于 MIT 的 Kerosene 的修改源码和构建脚本附在 Kerosene-source.zip，原始项目由 ACDevkit 维护。ViceHook 取自该版本的 larp 包。安装目录下的 licenses 文件夹包含 Kerosene、ViceHook、Archivo 和 Noto Sans SC 的许可和第三方说明。感谢 KLVS and Z-ROX 的研究成果，完整署名见 THIRD-PARTY.txt。项目与游戏发行商无隶属关系。

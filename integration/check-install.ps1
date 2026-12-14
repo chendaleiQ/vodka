@@ -18,7 +18,15 @@ $core = Check-File 'vodka.exe'
 $launcher = Check-File 'vodka-launcher.exe'
 $plugin = Check-File 'mods/Kerosene.asi'
 $hostDll = Check-File 'mods/ViceHook.dll'
-$null = Check-File 'mods/Kerosene/locales/zh-CN.ini'
+$zhPath = 'mods/Kerosene/locales/zh-CN.ini'
+$chinese = Check-File $zhPath
+$messages = [IO.File]::ReadAllText((Join-Path $root $zhPath), [Text.Encoding]::UTF8)
+if (!$messages.Contains('text.7F5B26FC7174D12B=趣味面具') -or !$messages.Contains('场景编辑器')) {
+    throw 'Chinese menu translations missing from installer'
+}
+if (!(Select-String -SimpleMatch 'Noto Sans SC' -LiteralPath (Join-Path $root 'licenses/Archivo-OFL.txt'))) {
+    throw 'Missing font notice'
+}
 $null = Check-File 'licenses/THIRD-PARTY.txt'
 foreach ($path in @('xinput1_4.dll', 'mods/Kerosene/update.bat', 'mods/Kerosene/updater/install.bat')) {
     if (Test-Path -LiteralPath (Join-Path $root $path)) { throw "Unexpected $path" }
@@ -31,8 +39,9 @@ foreach ($pair in @(@('Kerosene.asi', '.disabled'), @('ViceHook.dll', '.off'))) 
     [IO.File]::WriteAllText(($path + $pair[1]), 'old plugin')
 }
 [IO.File]::WriteAllText((Join-Path $root 'vodka.exe'), 'old runtime')
+[IO.File]::WriteAllText((Join-Path $root $zhPath), 'old language data')
 Install-Bundle
-if ((Check-File 'vodka.exe') -ne $core -or (Check-File 'vodka-launcher.exe') -ne $launcher -or
+if ((Check-File $zhPath) -ne $chinese -or (Check-File 'vodka.exe') -ne $core -or (Check-File 'vodka-launcher.exe') -ne $launcher -or
     (Check-File 'mods/Kerosene.asi.disabled') -ne $plugin -or (Check-File 'mods/ViceHook.dll.off') -ne $hostDll) {
     throw 'In-place upgrade did not install the right files'
 }

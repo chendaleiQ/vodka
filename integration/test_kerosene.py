@@ -3,12 +3,46 @@ import argparse
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
+import sys
 import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PATCH = ROOT / 'integration/kerosene.patch'
+
+
+def check_chinese(source, work):
+    zh = runpy.run_path(str(PATCH.with_name('kerosene-zh.py')))
+    merge, entries, key = (zh[name] for name in ('merge', 'entries', 'text_key'))
+    locales = work / 'data/locales'
+    shutil.copytree(source / 'data/locales', locales)
+    en_bytes = (locales / 'en-US.ini').read_bytes()
+    path = locales / 'zh-CN.ini'
+    original = path.read_bytes()
+    merged = merge(en_bytes, original)
+    assert merge(en_bytes, merged) == merged
+    assert merge(en_bytes, original.replace(b'\r\n', b'\n').replace(b'\n', b'\r\n')).replace(b'\r\n', b'\n') == merged.replace(b'\r\n', b'\n')
+    en, before, after = map(entries, (en_bytes, original, merged))
+    text = {k for k in en if k.startswith('text.')}
+    assert not text - after.keys()
+    assert all(zh['FORMAT'].findall(en[k]) == zh['FORMAT'].findall(after[k]) for k in text)
+    assert all(k in after or re.fullmatch('[JL][0-9]+', v) for k, v in en.items() if k.startswith('name.category.'))
+    for row in (source / 'data/objects.txt').read_text(encoding='utf-8').splitlines():
+        if '|' in row and not row.startswith('#'):
+            assert 'name.category.' + row.partition('|')[0] in after
+    for src, expected in [('Spooner', '场景编辑器'), ('Max Health', '生命值上限'), ('Spawn by Hash', '按哈希值生成'),
+                          ('Reset Kerosene', '重置 Kerosene'), ('Turn: Pitch (Hold)', '俯仰（按住）'),
+                          ('Enter: Select', '回车：选择'), ('A: Select', 'A：选择'), ('%s: Close', '%s：关闭')]:
+        assert after[key(src)] == expected
+    # A new upstream translation supersedes a local addition, while model IDs stay untouched.
+    supplied = original + ('\n' + key('Spooner') + '=上游新译名\n').encode()
+    assert entries(merge(en_bytes, supplied))[key('Spooner')] == '上游新译名'
+    assert all(k not in after for k in en if k.startswith('name.vehicle.') and k not in before)
+    path.write_bytes(merged)
+    subprocess.run([sys.executable, source / 'tools/validate_locales.py', locales], check=True)
+    print(f'Chinese UI text {len(text & before.keys())} -> {len(text)}/{len(text)}. Added {len(after)-len(before)} keys.')
 
 
 def check_palette(work):
@@ -39,6 +73,12 @@ int main() {
     assert(std::string_view(locale("fr")) == "fr-FR");
     assert(std::string_view(locale("es-ES")) == "es-MX");
     assert(std::string_view(locale("ko-KR")) == "en-US");
+    assert(menuLanguage("", false, "zh-CN", false) == "zh-CN");
+    assert(menuLanguage("en-US", false, "zh", true) == "zh-CN");
+    assert(menuLanguage("en-US", false, "zh", false) == "en-US");
+    assert(menuLanguage("en-US", true, "zh", true) == "en-US");
+    assert(menuLanguage("fr-FR", false, "zh", true) == "fr-FR");
+    assert(menuLanguage("en-US", false, "de-DE", true) == "en-US");
 ''' + '\n'.join(checks) + '\n}\n', encoding='utf-8')
     exe = work / 'palette_test.exe'
     cxx = shutil.which('c++') or shutil.which('clang++')
@@ -70,7 +110,13 @@ def check_patch(source):
         assert 'int accent = kLauncherAccent;' in read('core.h')
         assert 's.accent = ui::kChristmasAccent' not in code
         assert 'ui::themeByFile(ini.get("theme_file"))' in code
-        assert 'ini.get("language", vodka::locale(' in code
+        assert 'vodka::menuLanguage(ini.get("language")' in code
+        assert 'ini.seti("vodka_language_chosen", g_languageChosen)' in code
+        assert 'g_languageChosen = true;' in code
+        assert 'VK_BACK, VK_ESCAPE, VK_NUMPAD0' in read('ui.cpp')
+        assert 'VK_OEM_MINUS, VK_ESCAPE' in read('pads.cpp')
+        assert 'forIni ? b.ini : padButtonName(b.bit)' in read('ui.cpp')
+        check_chinese(source, work)
         assert 'kAutoVodka[] = {VK_F4, VK_F3, VK_F2, VK_F11, 0,' in code
         assert '.link("First Person"' not in code and '.toggle("Check for Updates"' not in code
         assert 'ini.seti("update_check"' not in code
@@ -79,7 +125,7 @@ def check_patch(source):
             subprocess.run(['c++', '-std=c++17', '-w', '-fsyntax-only', '-Isrc',
                             '-I' + str(source / 'tests/sim/shim'), '-I' + str(source / 'sdk/vicehook/inc'),
                             *(src / name for name in ('ui.cpp', 'settings.cpp', 'main.cpp', 'player.cpp',
-                                                      'reset.cpp', 'lab.cpp'))], cwd=work, check=True)
+                                                      'reset.cpp', 'lab.cpp', 'spooner.cpp', 'pads.cpp'))], cwd=work, check=True)
             print('Changed translation units passed syntax checks with the upstream simulation headers.')
         print('Patch, feature ownership and existing settings checks passed.')
 
