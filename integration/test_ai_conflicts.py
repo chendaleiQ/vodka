@@ -28,6 +28,10 @@ THEIRS = BASE.replace(b'14', b'15')
 
 
 class ConflictTests(unittest.TestCase):
+    def test_checked_in_patch_can_be_rebased(self):
+        patch = (Path(__file__).resolve().parents[1] / ai.PATCH).read_bytes()
+        self.assertIn(ai.UI, ai._patch_files(patch))
+
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)

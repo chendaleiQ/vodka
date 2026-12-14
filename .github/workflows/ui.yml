@@ -1,13 +1,19 @@
 name: Menu interaction checks
 on:
   workflow_dispatch:
+    inputs:
+      panels:
+        description: '要回放的面板'
+        type: choice
+        options: [all, f4, overlay]
+        default: all
 
 permissions:
   contents: read
 
 jobs:
   overlay:
-    if: github.repository == 'chendaleiQ/vodka' && github.ref == 'refs/heads/main'
+    if: github.repository == 'chendaleiQ/vodka' && github.ref == 'refs/heads/main' && inputs.panels != 'f4'
     runs-on: windows-2025
     timeout-minutes: 30
     env:
@@ -34,3 +40,55 @@ jobs:
           path: ${{ runner.temp }}/frames/*.ppm
           retention-days: 7
           if-no-files-found: error
+
+  menu:
+    if: github.repository == 'chendaleiQ/vodka' && github.ref == 'refs/heads/main' && inputs.panels != 'overlay'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Exercise the pinned F4 menu at four viewport sizes
+        run: |
+          tag=$(jq -r .kerosene.tag integration/upstreams.json)
+          git -c core.autocrlf=false clone -q --branch "$tag" --depth 1 https://github.com/ACDevkit/Kerosene.git "$RUNNER_TEMP/Kerosene"
+          test "$(git -C "$RUNNER_TEMP/Kerosene" rev-parse HEAD)" = "$(jq -r .kerosene.commit integration/upstreams.json)"
+          python3 -B integration/ui/record_f4.py "$RUNNER_TEMP/Kerosene" "$RUNNER_TEMP/trace"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: menu-trace
+          path: ${{ runner.temp }}/trace/*.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  directwrite:
+    needs: menu
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: menu-trace
+          path: trace
+      - name: Compile the offline DirectWrite renderer with the Windows SDK
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -find VC\Auxiliary\Build\vcvars64.bat`) do call "%%i"
+          cl /nologo /O2 /std:c++17 /utf-8 /EHsc integration\ui\render_f4.cpp /Fe:render.exe
+      - name: Render ViceHook drawing commands at the captured sizes
+        shell: pwsh
+        run: |
+          curl.exe -fsSL --retry 3 --max-time 90 -o NotoSansSC.ttf "https://raw.githubusercontent.com/google/fonts/a85815a42757630ce188fdad368c2dfc444d4773/ofl/notosanssc/NotoSansSC%5Bwght%5D.ttf"
+          if ($LASTEXITCODE -or (Get-FileHash NotoSansSC.ttf).Hash -ne 'a3041811a78c361b1de50f953c805e0244951c21c5bd412f7232ef0d899af0da') { throw 'Invalid fallback typeface' }
+          ./render.exe trace frames
+          if ($LASTEXITCODE -or (Get-ChildItem 'frames/*.ppm').Count -lt 44) { throw 'Incomplete F4 frames' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: f4
+          path: frames/*.ppm
+          if-no-files-found: error
+          retention-days: 7

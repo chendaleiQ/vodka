@@ -16,7 +16,7 @@ HUD = 'crates/larp-gpu/src/overlay.rs'
 UI = 'src/ui.cpp'
 # The checked-in patch also creates vodka.h and moves two standalone features.
 SOURCES = {'src/core.h', *('src/' + name + '.cpp' for name in
-           'lab main pads player reset settings spooner ui'.split())}
+           'criminal i18n keybinds lab main pads player reset settings spooner ui vehcustom weather world'.split())}
 MOVES = {f'src/{name}.cpp': f'standalone/{name}.cpp' for name in ('firstperson', 'updates')}
 HEADER = 'src/vodka.h'
 MAX_SIZE = 1 << 20

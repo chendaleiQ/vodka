@@ -98,116 +98,244 @@ int main() {
 
 
 def check_controls(work, includes):
-    # Exercise the actual UI with only the drawing, translation and persistence calls stubbed.
+    # Use real input, drawing, translations and locale files against simulated Win32 and ViceHook.
+    (work / 'data').rename(work / 'Kerosene')
     cpp = work / 'controls.cpp'
-    cpp.write_text('''
+    cpp.write_text(r'''
 #include "src/ui.cpp"
 #include <cassert>
-#include <cstdarg>
-namespace i18n { std::string tr(std::string_view s) { return std::string(s); } }
-namespace remember { void changed() {} void pageBuilt(int) {} }
-namespace util {
-void notify(const char*, ...) {}
-std::string fmt(const char* f, ...) {
-    char buf[100];
-    va_list args;
-    va_start(args, f);
-    vsnprintf(buf, sizeof(buf), f, args);
-    va_end(args);
-    return buf;
+
+HMODULE g_module = (void*)1;
+double g_simTime = 80.;
+int writes = 0, family = 0;
+WORD pad = 0;
+namespace settingsm { void save() {} }
+namespace remember { void changed() { ++writes; } void pageBuilt(int) {} }
+namespace jobs { bool busy() { return false; } const char* current() { return ""; } }
+namespace pads {
+    bool readHid(util::Pad* state, int* id) { state->buttons = pad; *id = family; return pad != 0; }
+    int connectedFamily() { return family; }
+    void padSeen() {}
+    void block(uint32_t) {}
 }
+namespace addons { std::vector<std::pair<std::string,std::string>> themeSources() { return {}; } }
+DWORD GetModuleFileNameW(HMODULE module, wchar_t* dst, DWORD) {
+    std::wcscpy(dst, module ? L"Kerosene.asi" : L"vodka.exe");
+    return DWORD(std::wcslen(dst));
 }
-struct Text { std::string label; float x; uint32_t color; int align; };
-struct Rect { float x; uint32_t color; };
+std::string simPath(const wchar_t* w) {
+    std::string path(w, w + std::wcslen(w));
+    std::replace(path.begin(), path.end(), char(92), '/');
+    return path;
+}
+void logLine(const char*) {}
+void showNotification(const char*) {}
+int createTexture(const char*) { return -1; }
+void drawImage(int, float, float, float, float, float) {}
+struct Text { std::string label; float x,y,size; uint32_t color; int align; };
+struct Rect { float x,y,w,h; uint32_t color; };
 std::vector<Text> labels;
 std::vector<Rect> boxes;
-void drawRect(float x, float, float, float, uint32_t c) { boxes.push_back({x,c}); }
-void drawText(const char* s, float x, float, float, uint32_t c, int a) { labels.push_back({s,x,c,a}); }
-
+void drawRect(float x, float y, float w, float h, uint32_t c) { boxes.push_back({x,y,w,h,c}); }
+void drawText(const char* s, float x, float y, float size, uint32_t c, int a) { labels.push_back({s,x,y,size,c,a}); }
+void frame(float dt = 0.05f) {
+    labels.clear(); boxes.clear();
+    g_simTime += dt;
+    ui::tick(g_simTime, dt);
+}
+void key(int vk, float hold = 0.f) {
+    ui::onKeyboard(vk, 1, 0, false, false, false, false);
+    frame();
+    if (hold > 0) {
+        ui::onKeyboard(vk, 1, 0, false, false, true, false);
+        frame(hold);
+    }
+    ui::onKeyboard(vk, 1, 0, false, false, true, true);
+    frame();
+}
+void button(WORD bit) { pad = bit; frame(); pad = 0; frame(); }
+bool has(std::string s) {
+    return std::any_of(labels.begin(), labels.end(), [&](const Text& t) { return t.label == s; });
+}
+bool near(float a, float b) { return std::fabs(a-b) < 0.002f; }
 int main() {
     using namespace ui;
     using P = vodka::Palette;
     const auto& p = vodka::palette();
-    th::RowH = 0.0375f;
-    th::TextRow = 16.f / 1080.f;
-    th::TextSmall = 15.f / 1080.f;
-    g_menus.emplace_back();
-    g_nav.push_back({0,0,0});
-    auto& it = g_menus.front().items.emplace_back();
-    int number = 0;
+    const int root = create("Home"), sub = create("Settings");
+    int index = 0, count = 0, calls = 0;
     bool on = false;
-    it.i = &number;
-    it.b = &on;
-    it.opts = {"First", "Second"};
-    it.imax = 10;
-    for (int width : {1920, 1280}) {
-        g_winW = float(width);
-        auto draw = [&](Type type, bool selected) {
-            labels.clear();
-            boxes.clear();
-            it.type = type;
-            float end = launcherValue(it, 0.f, 0.18f, 0.3f, selected);
-            assert(end > 0.f && end < 0.18f);
-            for (auto& t : labels) assert(t.x >= end && t.x <= 0.18f);
-            for (auto& box : boxes) assert(box.x >= end && box.x <= 0.18f);
-        };
-        for (bool sel : {false, true}) {
-            draw(Type::List, sel);
-            assert(boxes.front().color == p[sel ? P::Hover : P::Surface]);
-            assert(labels.size() == 1 && labels[0].label == "First" && labels[0].align == 0);
-            const float column = std::min_element(boxes.begin(), boxes.end(), [](Rect a, Rect b) { return a.x < b.x; })->x;
-            on = sel;
-            draw(Type::Toggle, sel);
-            assert(labels[0].label == (on ? "ON" : "OFF") && labels[0].x > boxes.front().x);
-            assert(std::any_of(boxes.begin(), boxes.end(), [&](Rect b) { return b.x == column; }));
-            draw(Type::Int, sel);
-            assert(labels[0].color == p[P::Accent] && labels[0].align == 2 && labels[0].x < boxes.front().x);
-        }
-        it.value = [] { return std::string(100, 'W'); };
-        draw(Type::Link, false);
-        assert(labels.size() == 2 && labels[0].label == "›" && labels[1].label.size() < 100);
-        draw(Type::Action, true);
-        assert(boxes.front().color == p[P::Hover]);
-        draw(Type::Info, false);
-        assert(labels[0].color == p[P::Muted]);
-    }
-    on = false;
-    it.type = Type::Toggle;
-    g_btn[B_RIGHT].fired = true;
-    navigate();
-    assert(!on);
+    float value = 0.f;
+    auto increment = [&] { ++calls; };
+    get(root).link("Settings", sub, "");
+    get(sub).list("Options", &index, {"First","Second","Third"}, "Settings > Example", increment)
+            .toggle("Switch", &on, "", increment)
+            .integer("Count", &count, 0, 10, 2, "%d", "", increment)
+            .real("Number", &value, 0.f, 1.f, 0.25f, "%.2f", "", increment)
+            .info("Read only", "", [] { return "Detail"; })
+            .action("Action", "", increment).val([] { return "Run"; })
+            .link("More", root, "").val([] { return std::string(100, 'W'); });
+    key(VK_F4);
+    frame();
+    assert(isOpen() && has("Open") && has("Enter"));
+    key(VK_RETURN);
+    assert(currentMenu() == sub && has("Settings / Example") && has("First") && has("Preview"));
+    key(VK_RIGHT);
+    assert(index == 0 && !calls && !writes && has("Second") && has("Confirm") && has("Cancel"));
+    key(VK_ESCAPE);
+    assert(index == 0 && !calls && !writes && has("First") && currentMenu() == sub);
+    key(VK_LEFT);
+    assert(index == 0 && has("Third"));
+    key(VK_RETURN);
+    assert(index == 2 && calls == 1 && writes == 1 && !has("Cancel"));
+    key(VK_RIGHT); key(VK_DOWN);
+    assert(index == 2 && calls == 1 && has("OFF") && has("Toggle") && !has("Cancel"));
+    key(VK_RIGHT, 0.8f);
+    assert(!on && has("ON") && calls == 1);
+    key(VK_BACK);
+    assert(!on && has("OFF") && calls == 1);
+    key(VK_RETURN, 0.7f);
+    assert(on && calls == 2 && writes == 2);
+    key(VK_LEFT, 0.7f);
+    assert(on && has("OFF") && calls == 2);
+    key(VK_RETURN);
+    assert(!on && calls == 3);
+    key(VK_DOWN);
+    key(VK_RETURN);
+    assert(has("Confirm") && has("Cancel") && !count);
+    key(VK_RIGHT, 0.6f);
+    assert(!count && has("4") && calls == 3);
+    key(VK_F4); key(VK_F4); frame();
+    assert(isOpen() && !count && has("0") && !has("Cancel") && writes == 3);
+    key(VK_RIGHT); key(VK_RETURN);
+    assert(count == 2 && calls == 4);
+    button(0x0002); button(0x0008);
+    assert(value == 0 && has("0.25") && has("A") && has("B") && has("Cancel"));
+    button(0x2000);
+    assert(value == 0 && has("0.00") && currentMenu() == sub);
+    family = 2;
+    button(0x0008); button(0x1000);
+    assert(value == 0.25f && calls == 5 && writes == 5 && has("A"));
+    key(VK_RIGHT);
+    value = 0.75f; // the game changed the underlying value before confirmation
+    key(VK_RETURN);
+    assert(value == 0.75f && calls == 5);
+    refresh();
+    key(VK_DOWN);
+    assert(has("Detail") && !has("Preview") && !has("Enter"));
+    key(VK_DOWN);
+    assert(has("Select") && has("Run"));
+    key(VK_DOWN);
+    pickRow([&](int m, int r) { assert(m == sub && r == 6); ++calls; });
+    key(VK_RIGHT);
+    assert(calls == 6 && !g_pick);
+    key(VK_DOWN);
+    auto& list = get(sub).items.front();
+    list.enter = increment;
+    key(VK_RIGHT);
+    assert(index == 0 && calls == 7);
+    key(VK_RETURN);
+    assert(calls == 8);
+    list.enter = {};
+    list.onRight = increment;
+    key(VK_RIGHT, 0.7f);
+    assert(index == 0 && calls == 9);
+    list.onRight = {};
+    list.immediate = [] { return true; };
+    key(VK_RIGHT);
+    assert(index == 1 && calls == 10);
+    list.immediate = {};
+    list.badge = Badge::NA;
+    key(VK_RIGHT);
+    assert(!has("Preview") && !has("Cancel") && index == 1 && calls == 10);
+    list.badge = Badge::None;
+    key(VK_RIGHT);
+    assert(has("Third") && has("Cancel"));
+    rebuildMenu(root);
+    assert(editing(list));
+    int got = -1;
+    auto capture = [&] { captureKey([&](int k) { got = k; }); frame(); };
+    capture();
+    assert(has("Delete") && has("Cancel"));
+    key(VK_ESCAPE, 0.7f);
+    assert(!capturingKey() && !got && currentMenu() == sub);
+    capture(); button(0x2000);
+    assert(!capturingKey() && !got && currentMenu() == sub);
+    capture(); key(VK_DELETE);
+    assert(got == kCaptureClear && keyFromName("Delete") == VK_DELETE);
+    settings.keys[int(Hotkey::Menu)] = VK_DELETE;
+    assert(hotkey(Hotkey::Menu) == VK_DELETE);
+    settings.keys[int(Hotkey::Menu)] = 0;
     settings.accent = 0;
-    navigate();
-    assert(on);  // legacy skins retain their original repeat behavior
+    capture(); key(VK_ESCAPE);
+    assert(got == kCaptureClear);
+    capture(); key(VK_DELETE);
+    assert(got == VK_DELETE);
+    key(VK_RIGHT);
+    assert(index == 2); // user-selected original skin
     settings.accent = kLauncherAccent;
-    on = false;
-    g_btn[B_RIGHT].pressed = true;
-    g_btn[B_SELECT].pressed = true;
-    navigate();
-    assert(on);
-    g_btn[B_SELECT].pressed = false;
-    g_btn[B_BACK].pressed = true;
-    navigate();
-    assert(on);
-    g_btn[B_BACK].pressed = false;
-    it.type = Type::List;
-    g_btn[B_RIGHT].pressed = false;
-    navigate();
-    assert(number == 1);
-    int calls = 0;
-    it.onRight = [&] { ++calls; };
-    g_btn[B_RIGHT].pressed = true;
-    navigate();
-    assert(number == 1 && calls == 1);
-    it.type = Type::Link;
-    g_pick = [&](int, int) { ++calls; };
-    navigate();
-    assert(calls == 2 && !g_pick);
+    frame();
+    get(sub).rebuild = [&](Menu& m) {
+        m.integer("Dynamic", &count, 0, 10, 1, "%d", "", [&] { ++calls; refresh(); });
+    };
+    refresh();
+    key(VK_RIGHT); refresh();
+    assert(!editing(get(sub).items[0]) && count == 2);
+    const int before = calls;
+    key(VK_RIGHT); key(VK_RETURN);
+    assert(count == 3 && calls == before + 1 && has("3"));
+    get(sub).rebuild = {};
+    get(sub).items.clear();
+    assert(i18n::setLanguage("zh-CN"));
+    get(sub).link("Settings", root, "Settings > Example")
+            .toggle("Switch", &on, "")
+            .list("Options", &index, {"First","Second","Third"}, "")
+            .integer("Count", &count, 0, 10, 1, "%d", "");
+    for (int i = 0; i < 12; ++i) get(sub).info("测试", "");
+    settings.x = 0.75f; settings.y = 0.4f; settings.width = 0.2f;
+    for (const auto& dims : {std::pair{1920,1080}, {1280,720}, {800,450}, {2560,1440}, {3840,2160}, {5120,2160}, {5120,2880}}) {
+        g_winW = float(dims.first); g_winH = float(dims.second);
+        const float scale = std::clamp(std::min(g_winW / 1920.f, g_winH / 1080.f), 0.875f, 2.f);
+        auto paint = [&](int sel) {
+            labels.clear(); boxes.clear(); g_nav.back().sel = sel; drawMenu();
+            for (auto& t : labels) {
+                assert(t.label.find('>') == t.label.npos && t.label.find("›") == t.label.npos);
+                assert(t.x >= 0 && t.x <= 1 && t.y >= 0 && t.y + t.size <= 1);
+                assert(near(t.x*g_winW, std::round(t.x*g_winW)) && near(t.y*g_winH, std::round(t.y*g_winH)));
+                assert(near(t.size*g_winH, std::round(14*scale)) || near(t.size*g_winH, std::round(16*scale)) ||
+                       near(t.size*g_winH, std::round(24*scale)));
+            }
+            for (auto& b : boxes)
+                assert(b.x >= 0 && b.x+b.w <= 1.00001f && b.y >= 0 && b.y+b.h <= 1.00001f);
+        };
+        paint(0);
+        assert(has("进入") && has("回车") && has("Esc/退格") && has("选择") && has("翻页"));
+        assert(near(panelLook().rowH*g_winH, std::round(36*scale)));
+        assert(std::any_of(labels.begin(), labels.end(), [](const auto& t) { return t.label.find("  /  ") != std::string::npos; }));
+        paint(1);
+        assert(has("关闭") && has("切换") && has("预览"));
+        const float edge = LerpColor(p[P::Hover], p[P::Fg], 0.18f);
+        float minY = 1, maxY = 0, maxW = 0;
+        for (auto& b : boxes) if (b.color == edge) {
+            minY = std::min(minY,b.y); maxY = std::max(maxY,b.y+b.h); maxW = std::max(maxW,b.w);
+        }
+        assert(near((maxY-minY)*g_winH, std::round(24*scale)) && near(maxW*g_winW, std::round(42*scale)));
+        paint(2);
+        assert(has("Third") && has("预览"));
+        paint(3);
+        assert(has("3") && has("调整"));
+        adjust(get(sub).items[3], 1, true);
+        paint(3);
+        assert(has("4") && has("确认") && has("取消") && count == 3);
+        refresh();
+        paint(15);
+        assert(g_nav.back().top + th::MaxVisible == 16);
+    }
 }
 ''', encoding='utf-8')
     link = ['-Wl,-dead_strip'] if sys.platform == 'darwin' else ['-ffunction-sections', '-fdata-sections', '-Wl,--gc-sections']
     exe = work / 'controls'
-    subprocess.run(['c++', '-std=c++17', '-w', '-O1', *includes, *link, cpp, '-o', exe], cwd=work, check=True)
+    subprocess.run(['c++', '-std=c++17', '-w', '-O1', *includes, *link, cpp, 'src/util.cpp', 'src/i18n.cpp', '-o', exe], cwd=work, check=True)
     subprocess.run([exe], cwd=work, check=True)
     print('F4 controls, narrow layout, hold/confirm/back and key binding checks passed.')
 
@@ -236,6 +364,9 @@ def check_patch(source):
         assert 'VK_BACK, VK_ESCAPE, VK_NUMPAD0' in read('ui.cpp')
         assert 'VK_OEM_MINUS, VK_ESCAPE' in read('pads.cpp')
         assert 'forIni ? b.ini : padButtonName(b.bit)' in read('ui.cpp')
+        for path in ('ui.cpp', 'spooner.cpp', 'keybinds.cpp'):
+            assert '›' not in read(path) and '"  >  "' not in read(path)
+        assert '%zu  >' not in read('spooner.cpp') and 'text(">"' not in read('ui.cpp')
         check_chinese(source, work)
         assert 'kAutoVodka[] = {VK_F4, VK_F3, VK_F2, VK_F11, 0,' in code
         assert '.link("First Person"' not in code and '.toggle("Check for Updates"' not in code
@@ -246,7 +377,9 @@ def check_patch(source):
             check_controls(work, includes)
             subprocess.run(['c++', '-std=c++17', '-w', '-fsyntax-only', *includes,
                             *(src / name for name in ('ui.cpp', 'settings.cpp', 'main.cpp', 'player.cpp',
-                                                      'reset.cpp', 'lab.cpp', 'spooner.cpp', 'pads.cpp'))], cwd=work, check=True)
+                                                      'reset.cpp', 'lab.cpp', 'spooner.cpp', 'pads.cpp',
+                                                      'i18n.cpp', 'keybinds.cpp', 'weather.cpp', 'criminal.cpp',
+                                                      'vehcustom.cpp', 'world.cpp'))], cwd=work, check=True)
             print('Changed translation units passed syntax checks with the upstream simulation headers.')
         print('Patch, feature ownership and existing settings checks passed.')
 
