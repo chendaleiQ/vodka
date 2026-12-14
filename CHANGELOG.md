@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.2 - VODKA + Kerosene
+## 1.0.3 - VODKA + Kerosene
 
 Includes VODKA v0.7.1 and Kerosene v0.12.0-alpha. Use the integrated launcher for updates.
 
