@@ -21,7 +21,7 @@ def block(src, start, end):
 
 def check_output(output, height):
     states = {'home': {'进入'}, 'width': {'0.250'}, 'preview': {'0.255', '确认', '取消'},
-              'cancel': {'0.250'}, 'confirm': {'0.255'}, 'toggle': {'关闭'}, 'reset': {'确认', '取消'},
+              'cancel': {'0.250'}, 'confirm': {'0.255'}, 'toggle': {'Kerosene', '显示 VODKA 标志'}, 'reset': {'确认', '取消'},
               'reset-cancel': {'0.255'}, 'reset-done': {'0.250'}}
     for state, required in states.items():
         path = output / f'f4-{state}-{height}.txt'
@@ -36,6 +36,8 @@ def check_output(output, height):
                 y += float(parts[4])
             if not (0 <= x <= 1.00001 and 0 <= y <= 1.00001):
                 raise ValueError(f'{path.name}: offscreen command {line}')
+        if state in ('width', 'toggle') and ('开启' in labels or labels.count('关闭') != 1):
+            raise ValueError(f'{path.name}: switch duplicated its state in text')
         if (required.difference(labels) or (state == 'home' and labels.count('进入') != 2)
                 or any(c in text for text in labels for c in '›»<>')
                 or any(text.startswith(('。', '，', '！', '？')) for text in labels)):

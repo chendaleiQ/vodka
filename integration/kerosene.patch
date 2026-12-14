@@ -903,7 +903,7 @@ index 8e0f4db..9286ea8 100644
  }
  }  // namespace
 diff --git a/src/ui.cpp b/src/ui.cpp
-index fab3de7..3ccff3c 100644
+index fab3de7..2aaf90a 100644
 --- a/src/ui.cpp
 +++ b/src/ui.cpp
 @@ -8,6 +8,7 @@
@@ -1555,7 +1555,7 @@ index fab3de7..3ccff3c 100644
      return 0.f;
  }
 
-@@ -2077,6 +2253,223 @@ void badge(const char* txt, float right, float cy, uint32_t col, uint32_t textCo
+@@ -2077,6 +2253,233 @@ void badge(const char* txt, float right, float cy, uint32_t col, uint32_t textCo
      text(txt, right - w * 0.5f + PX(1), cy, th::TextSmall - 0.001f, textCol ? textCol : col, 1);
  }
 
@@ -1719,17 +1719,27 @@ index fab3de7..3ccff3c 100644
 +    case Type::Toggle: {
 +        const bool on = draft ? draft->i != 0 : *it.b;
 +        const auto edge = LerpColor(p[P::Hover], p[P::Fg], 0.18f);
-+        roundedBox(column, cy - dy(12), dx(42), dy(24), radius(12), on ? p[P::Accent] : edge);
-+        if (!on) roundedBox(column + dx(1), cy - dy(11), dx(40), dy(22), radius(11), p[P::Hover]);
-+        roundedBox(column + dx(on ? 21 : 3), cy - dy(9), dx(18), dy(18), radius(9), on ? p[P::Ink] : p[P::Muted]);
-+        const float x = column + dx(54);
-+        text(fit(i18n::tr(on ? "ON" : "OFF"), right - x, th::TextRow), x, cy, th::TextRow, draft ? p[P::Accent] : p[P::Fg], 0);
++        // Use the same end edge as the choice field. Derive the thumb
++        // from rounded dimensions so its inset never drifts at odd scales.
++        const int w = radius(42), h = radius(24), pad = radius(3);
++        const int d = h - 2 * pad, border = radius(1);
++        const float x = SnapX(right) - PX(w), y = SnapY(cy - PY(h) * .5f);
++        roundedBox(x, y, PX(w), PY(h), h / 2, on ? p[P::Accent] : edge);
++        if (!on) roundedBox(x + PX(border), y + PY(border), PX(w - 2 * border), PY(h - 2 * border),
++                            h / 2 - border, p[P::Hover]);
++        roundedBox(x + PX(on ? w - d - pad : pad), y + PY(pad), PX(d), PY(d), d / 2, on ? p[P::Ink] : p[P::Muted]);
++        end = x - gap;
++        if (draft) {
++            const auto hint = fit(actions().preview, std::max(0.f, end - column), th::TextSmall);
++            text(hint, end, cy, th::TextSmall, p[P::Accent], 2);
++            end -= estW(hint, th::TextSmall) + gap;
++        }
 +        break;
 +    }
 +    case Type::Int:
 +    case Type::Float: {
 +        const std::string value = valueText(it, draft);
-+        const float trackEnd = right - dx(7);
++        const float trackEnd = right;
 +        const float valueW = estW(value, th::TextRow);
 +        if (trackEnd - column < valueW + dx(58)) {
 +            text(value, right, cy, th::TextRow, p[P::Accent], 2);
@@ -1739,10 +1749,10 @@ index fab3de7..3ccff3c 100644
 +        const float trackX = column + std::max((right - column) * 0.42f, std::max(dx(76), valueW + dx(20)));
 +        const float valueEnd = trackX - dx(20);
 +        text(value, valueEnd, cy, th::TextRow, p[P::Accent], 2);
-+        const float fill = std::clamp(fraction(it, draft), 0.f, 1.f) * (trackEnd - trackX);
++        const float fill = dx(7) + std::clamp(fraction(it, draft), 0.f, 1.f) * (trackEnd - trackX - 2 * dx(7));
 +        roundedBox(trackX, cy - dy(2), trackEnd - trackX, dy(4), radius(2), p[P::Strong]);
 +        if (fill > 0.f) roundedBox(trackX, cy - dy(2), fill, dy(4), radius(2), p[P::Accent]);
-+        roundedBox(trackX + fill - dx(7), cy - dy(7), dx(14), dy(14), radius(7), p[P::Fg]);
++        roundedBox(trackX + fill - dx(7), cy - dy(7), 2 * dx(7), 2 * dy(7), radius(7), p[P::Fg]);
 +        break;
 +    }
 +    case Type::Link:
@@ -1779,7 +1789,7 @@ index fab3de7..3ccff3c 100644
  // Draws the right side of a row; returns where the label must end.
  float drawValue(const Item& it, float right, float rowY, float cy, bool sel) {
      const uint32_t acc = accent();
-@@ -2102,9 +2495,6 @@ float drawValue(const Item& it, float right, float rowY, float cy, bool sel) {
+@@ -2102,9 +2505,6 @@ float drawValue(const Item& it, float right, float rowY, float cy, bool sel) {
      case Type::Int:
      case Type::Float: {
          float bw = th::SliderBoxW, bx = right - bw, t = fraction(it);
@@ -1789,7 +1799,7 @@ index fab3de7..3ccff3c 100644
          text(valueText(it), bx + bw * 0.5f, cy, th::TextRow, sel ? th::TextSel : th::Text, 1);
          float barX = bx + PX(14), barW = bw - PX(28), barY = rowY + th::RowH - PY(5);
          rect(barX, barY, barW, PY(2), th::Track);
-@@ -2114,16 +2504,14 @@ float drawValue(const Item& it, float right, float rowY, float cy, bool sel) {
+@@ -2114,16 +2514,14 @@ float drawValue(const Item& it, float right, float rowY, float cy, bool sel) {
      }
      case Type::List: {
          float bw = th::ListBoxW, bx = right - bw;
@@ -1809,7 +1819,7 @@ index fab3de7..3ccff3c 100644
          std::string v = it.value ? it.value() : std::string();
          if (!v.empty()) {
              text(v, end, cy, th::TextSmall, th::TextMuted, 2);
-@@ -2155,8 +2543,8 @@ std::string breadcrumb(float maxW) {
+@@ -2155,8 +2553,8 @@ std::string breadcrumb(float maxW) {
      for (size_t i = 0; i < g_nav.size(); ++i)
          parts.push_back(i == 0 ? i18n::tr("HOME") : i18n::heading(get(g_nav[i].menu).title));
      auto join = [&](size_t from) {
@@ -1820,7 +1830,7 @@ index fab3de7..3ccff3c 100644
          return s;
      };
      size_t first = 0;
-@@ -2362,33 +2750,83 @@ void edges(float x, float y, float w, float bh) {
+@@ -2362,33 +2760,83 @@ void edges(float x, float y, float w, float bh) {
  }
  }  // namespace xmas
 
@@ -1891,7 +1901,7 @@ index fab3de7..3ccff3c 100644
 +        const float cy = y + th::BannerH * 0.5f;
 +        const float size = th::TextSmall;
 +        const float tag = estW("KEROSENE", size) + dx(12);
-+        const int brand = std::max(1, int(std::round(std::min(th::TextTitle * g_winH, (w - th::PadX * 2 - tag - PX(10)) * g_winW / 4.5f))));
++        const int brand = std::max(1, int(std::round(std::min(dy(30) * g_winH, (w - th::PadX * 2 - tag - PX(10)) * g_winW / 4.5f))));
 +        const float tx = left + PX(4.5f * brand) + dx(10);
 +        rect(x, y, w, th::BannerH, th::TitleBar);
 +        if (settings.showLogo) {
@@ -1928,7 +1938,7 @@ index fab3de7..3ccff3c 100644
      vgrad(x, y, w, th::BannerH, builtinXmas ? xmas::BannerTop : th::BannerTop, builtinXmas ? xmas::BannerBottom : th::BannerBottom);
      if (g_look.banner >= 0) drawImage(g_look.banner, x, y, w, th::BannerH, g_alpha * g_look.bannerAlpha);
      // The holiday banner (0.11.0): its pictures when Kerosene\xmas has them, else the plain snow.
-@@ -2483,6 +2921,127 @@ void drawMenu() {
+@@ -2483,6 +2931,127 @@ void drawMenu() {
          text("\"" + fit(m.filter, 0.07f, th::TextSmall) + "\"", x + w - th::PadX, y + th::CrumbH * 0.5f, th::TextSmall, acc2, 2);
      y += th::CrumbH;
 
@@ -2056,7 +2066,7 @@ index fab3de7..3ccff3c 100644
      // 4. Rows
      const int vis = std::min(n, th::MaxVisible);
      const float listH = float(std::max(vis, 1)) * th::RowH;
-@@ -2493,7 +3052,13 @@ void drawMenu() {
+@@ -2493,7 +3062,13 @@ void drawMenu() {
          text(i18n::tr(m.filter.empty() ? "(empty)" : "(no matches)"), x + w * 0.5f, y + th::RowH * 0.5f, th::TextRow, th::TextMuted, 1);
      } else {
          float hy = y + g_hl * th::RowH;
@@ -2071,7 +2081,7 @@ index fab3de7..3ccff3c 100644
          else hgrad(x, hy, w, th::RowH, WithA(selc, 0x58), WithA(selc, 0x1C));
          if (g_look.selBar) {
              rect(x, hy, PX(4), th::RowH, selc);
-@@ -2506,22 +3071,37 @@ void drawMenu() {
+@@ -2506,22 +3081,37 @@ void drawMenu() {
              bool sel = idx == f.sel;
              float rowY = y + float(i) * th::RowH, cy = rowY + th::RowH * 0.5f;
              if (!sel && (idx & 1) && g_look.stripes) rect(x, rowY, w, th::RowH, th::RowStripe);
@@ -2116,7 +2126,7 @@ index fab3de7..3ccff3c 100644
              else if (dot) rect(after, cy - PY(2.5f), PX(5), PY(5), newCol);
          }
          if (scroll) {
-@@ -2530,53 +3110,32 @@ void drawMenu() {
+@@ -2530,53 +3120,32 @@ void drawMenu() {
              float thumbY = ty + (tH - thumbH) * float(f.top) / float(n - vis);
              rect(tx, ty, PX(3), tH, th::Track);
              rect(tx, thumbY, PX(3), thumbH, acc);
@@ -2184,7 +2194,7 @@ index fab3de7..3ccff3c 100644
          bool adj = cur && cur->adjustable();
          const bool pickLink = g_pick && cur && cur->type == Type::Link;  // Key Bindings: Right binds the page
          const bool alternate = cur && (bool(cur->onRight) || pickLink);
-@@ -2618,7 +3177,8 @@ void drawMenu() {
+@@ -2618,7 +3187,8 @@ void drawMenu() {
          }
          y += fh * 2.f + PY(4);
      } else {
@@ -2194,7 +2204,7 @@ index fab3de7..3ccff3c 100644
          y += PY(2);
      }
      s_lastH = y - menuTop;
-@@ -2632,7 +3192,33 @@ void drawMenu() {
+@@ -2632,7 +3202,33 @@ void drawMenu() {
      }
 
      // 7. Text entry box over the list
@@ -2229,7 +2239,7 @@ index fab3de7..3ccff3c 100644
          float bw = w - PX(24), bh = PY(84), bx = x + PX(12), by = settings.y + th::BannerH + th::TitleH + PY(40);
          rect(bx - PX(2), by - PY(2), bw + PX(4), bh + PY(4), acc);
          rect(bx, by, bw, bh, 0x0B0814FA);
-@@ -2640,7 +3226,9 @@ void drawMenu() {
+@@ -2640,7 +3236,9 @@ void drawMenu() {
          rect(bx + PX(12), by + PY(32), bw - PX(24), PY(28), 0x1A1428FF);
          bool caret = std::fmod(util::now(), 1.0) < 0.55;
          text(fit(g_text.value, bw - PX(48), th::TextRow) + (caret ? "|" : " "), bx + PX(20), by + PY(46), th::TextRow, th::TextSel, 0);
@@ -2240,7 +2250,7 @@ index fab3de7..3ccff3c 100644
      }
      g_alpha = 1.f;
  }
-@@ -2699,10 +3287,12 @@ void tick(double now, float dt) {
+@@ -2699,10 +3297,12 @@ void tick(double now, float dt) {
          textInputFrame();
          pads::block(VH_BLOCK_KEYBOARD | VH_BLOCK_PAD_NAV);  // typing: every key
      } else {

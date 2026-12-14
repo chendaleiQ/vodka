@@ -103,6 +103,7 @@ def check_controls(work, includes):
     cpp = work / 'controls.cpp'
     cpp.write_text(r'''
 #include "src/ui.cpp"
+#include <array>
 #include <cassert>
 
 HMODULE g_module = (void*)1;
@@ -188,16 +189,25 @@ int main() {
     assert(index == 0 && has("Third"));
     key(VK_RETURN);
     assert(index == 2 && calls == 1 && writes == 1 && !has("Cancel"));
+    auto renderedOn = [&] {
+        assert(!has("ON") && !has("OFF"));
+        const auto label = std::find_if(labels.begin(), labels.end(), [](const Text& t) { return t.label == "Switch"; });
+        assert(label != labels.end());
+        const auto cy = label->y + label->size * th::CapCentre;
+        return std::any_of(boxes.begin(), boxes.end(), [&](const Rect& box) {
+            return box.color == p[P::Accent] && near(box.w * g_winW, 42.f) && box.y <= cy && box.y + box.h >= cy;
+        });
+    };
     key(VK_RIGHT); key(VK_DOWN);
-    assert(index == 2 && calls == 1 && has("OFF") && has("Toggle") && !has("Cancel"));
+    assert(index == 2 && calls == 1 && !renderedOn() && has("Toggle") && !has("Cancel"));
     key(VK_RIGHT, 0.8f);
-    assert(!on && has("ON") && calls == 1);
+    assert(!on && renderedOn() && has("Preview") && calls == 1);
     key(VK_BACK);
-    assert(!on && has("OFF") && calls == 1);
+    assert(!on && !renderedOn() && calls == 1);
     key(VK_RETURN, 0.7f);
     assert(on && calls == 2 && writes == 2);
     key(VK_LEFT, 0.7f);
-    assert(on && has("OFF") && calls == 2);
+    assert(on && !renderedOn() && calls == 2);
     key(VK_RETURN);
     assert(!on && calls == 3);
     key(VK_DOWN);
@@ -333,13 +343,39 @@ int main() {
         assert(near(panelLook().rowH*g_winH, std::round(36*scale)));
         assert(std::any_of(labels.begin(), labels.end(), [](const auto& t) { return t.label.find("  /  ") != std::string::npos; }));
         paint(1);
-        assert(has("关闭") && has("切换") && has("预览"));
-        const float edge = LerpColor(p[P::Hover], p[P::Fg], 0.18f);
+        assert(!has("开启") && has("切换") && has("预览"));
+        const auto edge = LerpColor(p[P::Hover], p[P::Fg], 0.18f);
         float minY = 1, maxY = 0, maxW = 0;
         for (auto& b : boxes) if (b.color == edge) {
             minY = std::min(minY,b.y); maxY = std::max(maxY,b.y+b.h); maxW = std::max(maxW,b.w);
         }
         assert(near((maxY-minY)*g_winH, std::round(24*scale)) && near(maxW*g_winW, std::round(42*scale)));
+        // Draw in isolation to check both endpoints, including odd sizes
+        // like 37x21 at 720p. Each must share the list field's right edge.
+        for (bool state : {false, true}) {
+            on = state;
+            labels.clear(); boxes.clear();
+            const float right = PX(int(g_winW) - 20);
+            launcherValue(get(sub).items[1], PX(20), right, .5f, false);
+            auto bounds = [&](uint32_t color) {
+                int x0 = int(g_winW), x1 = 0, y0 = int(g_winH), y1 = 0;
+                for (const auto& box : boxes) if (box.color == color) {
+                    x0 = std::min(x0, int(std::round(box.x*g_winW)));
+                    y0 = std::min(y0, int(std::round(box.y*g_winH)));
+                    x1 = std::max(x1, int(std::round((box.x+box.w)*g_winW)));
+                    y1 = std::max(y1, int(std::round((box.y+box.h)*g_winH)));
+                }
+                return std::array<int,4>{x0,y0,x1,y1};
+            };
+            const auto track = bounds(state ? p[P::Accent] : edge);
+            const auto thumb = bounds(state ? p[P::Ink] : p[P::Muted]);
+            const int inset = int(std::round(3*scale));
+            assert(labels.empty() && track[2] == int(g_winW)-20);
+            assert((state ? track[2]-thumb[2] : thumb[0]-track[0]) == inset);
+            assert(thumb[1]-track[1] == inset && track[3]-thumb[3] == inset);
+            assert(thumb[2]-thumb[0] == thumb[3]-thumb[1]);
+        }
+        on = false;
         paint(2);
         assert(has("Third") && has("预览"));
         paint(3);

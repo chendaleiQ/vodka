@@ -904,6 +904,18 @@ fn switch_value(opt: &Opt, value: Pick) -> Option<bool> {
     }
 }
 
+/// The track already shows on/off. Only the source and pending changes
+/// need text, so an explicit choice stays distinct from the same default.
+fn switch_caption(source: Option<&str>, editing: bool) -> String {
+    let preview = tr("Preview", "预览");
+    match (source, editing) {
+        (Some(source), true) => format!("{preview}  {source}"),
+        (Some(source), false) => source.to_owned(),
+        (None, true) => preview.to_owned(),
+        (None, false) => String::new(),
+    }
+}
+
 fn setting_row(selected: bool, editing: bool, toggle: Option<bool>, spans: Vec<Span>) -> Row {
     row(Band::Setting { selected, editing, toggle }, spans)
 }
@@ -1065,6 +1077,9 @@ fn show_controls(s: &State) {
         let editing = selected && (s.menu.edit.is_some() || s.menu.rebind.is_some() || s.menu.confirm_reset);
         let toggle = (control_choice_count(item) == 2)
             .then(|| s.menu.edit.filter(|_| selected).unwrap_or_else(|| control_current_idx(item)) == 1);
+        if toggle.is_some() {
+            spans[1].text = switch_caption(None, editing);
+        }
         rows.push(setting_row(selected, editing, toggle, spans));
     }
 
@@ -1209,7 +1224,14 @@ fn show(s: &mut State) {
         }
         let editing = selected && s.menu.edit.is_some();
         let value = s.menu.edit.filter(|_| selected).map_or(opt.wanted, pick);
-        rows.push(setting_row(selected, editing, switch_value(opt, value), spans));
+        let toggle = switch_value(opt, value);
+        if toggle.is_some() {
+            let source = value.is_none().then(|| {
+                if opt.def.target.layer_default().is_some() { tr("Default", "默认") } else { tr("Game value", "游戏原值") }
+            });
+            spans[1].text = switch_caption(source, editing);
+        }
+        rows.push(setting_row(selected, editing, toggle, spans));
     }
     rows.push(rule());
     let selected = list.get(at).map(|&o| &s.opts[o]);
@@ -1385,6 +1407,17 @@ mod tests {
         assert!(!poll(&mut s, 0, false, &[]));
         let mut rb = Rebind { control_idx: 0, wait_release: false, ignored: Vec::new() };
         assert_eq!(rb.next_key(&[0x08]), Some(0x08));
+    }
+
+    #[test]
+    fn capture_ui_switches_only_label_previews_and_inherited_values() {
+        let preview = tr("Preview", "预览");
+        assert_eq!(switch_caption(None, false), "");
+        assert_eq!(switch_caption(None, true), preview);
+        for source in [tr("Default", "默认"), tr("Game value", "游戏原值")] {
+            assert_eq!(switch_caption(Some(source), false), source);
+            assert_eq!(switch_caption(Some(source), true), format!("{preview}  {source}"));
+        }
     }
 
     #[test]

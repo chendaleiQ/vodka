@@ -572,7 +572,12 @@ fn slider_column(panel: &Panel, (width, height): (u32, u32), [x, y]: [f32; 2], d
             let edge = |col: u16| look.px(look.margin + u32::from(col) * CELL_W) as f32;
             let (left, right) = (edge(start), edge(end));
             if (left..=right).contains(&x) {
-                return Some(f32::from(start) + (x - left) / (right - left) * f32::from(end - start));
+                // Endpoints are thumb centres. The outer half-thumb on
+                // either side remains clickable and selects the limit.
+                let inset = look.px(7) as f32;
+                let travel = (right - left - 2.0 * inset).max(1.0);
+                let fraction = ((x - left - inset) / travel).clamp(0.0, 1.0);
+                return Some(f32::from(start) + fraction * f32::from(end - start));
             }
             // The reset button also starts and ends on rounded grid edges.
             let col = (x / look.scale - look.margin as f32) / CELL_W as f32;
@@ -1066,11 +1071,17 @@ mod theme_tests {
             let image = raster(&panel, look);
             let x = look.px(MARGIN + 57 * CELL_W);
             let y = look.px(1 + TITLE_H + RULE_H + look.setting / 2);
-            assert_eq!(image.pixels[(y * image.width + x) as usize], palette().fg);
+            let center = x - look.px(7);
+            for point in [center, x - 1] {
+                assert_eq!(image.pixels[(y * image.width + point) as usize], palette().fg);
+            }
+            assert_ne!(image.pixels[(y * image.width + x) as usize], palette().fg);
             let u = ((width - image.width) / 2 + x) as f32 / width as f32;
             let v = ((height - image.height) / 2 + y) as f32 / height as f32;
             let column = slider_column(&panel, output, [u, v], false).unwrap();
             assert!((column - 57.0).abs() < 0.001);
+            let middle = ((width - image.width) / 2 + center) as f32 / width as f32;
+            assert_eq!(slider_column(&panel, output, [middle, v], false).unwrap().round(), 57.0);
             for col in [34, 60, 66] {
                 let x = look.px(MARGIN + col * CELL_W);
                 let u = ((width - image.width) / 2 + x) as f32 / width as f32;
@@ -1112,10 +1123,51 @@ mod theme_tests {
         assert_eq!(menu_look(&panel, 1024, 600), None);
         let image = raster(&panel, Look::menu(1.0));
         let y = 1 + TITLE_H + Look::menu(1.0).row + RULE_H + ROW_H / 2;
-        let x = MARGIN + 34 * CELL_W;
+        let x = MARGIN + 57 * CELL_W - 42;
         let pixel = |offset| image.pixels[(y * image.width + x + offset) as usize];
         assert_eq!(pixel(12u32), palette().accent);
         assert_eq!(pixel(30u32), palette().accent_fg);
+    }
+
+    #[test]
+    fn capture_ui_switches_align_with_value_boxes_and_keep_symmetric_thumbs() {
+        let setting = |toggle| Row {
+            band: Band::Setting { selected: false, editing: false, toggle },
+            spans: [2, 34, 60].map(|column| Span { column, text: String::new(), tone: Tone::Value }).to_vec(),
+        };
+        let panel = Panel {
+            columns: 76,
+            rows: vec![setting(None), setting(Some(true)), setting(Some(false))],
+        };
+        let p = palette();
+        for scale in [0.875, 1.0, 1.125, 1.25, 4.0 / 3.0, 1.5, 2.0] {
+            let look = Look::menu(scale);
+            let pic = raster(&panel, look);
+            let pixel = |x, y| pic.pixels[(y * pic.width + x) as usize];
+            let right = look.px(MARGIN + 57 * CELL_W);
+            let left = right - look.px(42);
+            let box_y = look.px(MARGIN + ROW_H / 2);
+            assert_eq!(pixel(right - 1, box_y), p.surface);
+            assert_eq!(pixel(right, box_y), p.page());
+            for (row, thumb) in [(1, p.accent_fg), (2, p.fg_muted)] {
+                let t = look.px(MARGIN + row * ROW_H);
+                let b = look.px(MARGIN + (row + 1) * ROW_H);
+                let y = (t + b) / 2;
+                let h = look.px(24);
+                let top = (t + b - h) / 2;
+                let inset = look.px(3);
+                let x = if row == 1 { right - h + inset } else { left + inset };
+                let d = h - 2 * inset;
+                assert_eq!(pixel(left - 1, y), p.page());
+                assert_ne!(pixel(left, y), p.page());
+                assert_ne!(pixel(right - 1, y), p.page());
+                assert_eq!(pixel(right, y), p.page());
+                let horizontal: Vec<_> = (left..right).filter(|&i| pixel(i, y) == thumb).collect();
+                let vertical: Vec<_> = (t..b).filter(|&i| pixel(x + d / 2, i) == thumb).collect();
+                assert_eq!(horizontal, (x..x + d).collect::<Vec<_>>());
+                assert_eq!(vertical, (top + inset..top + h - inset).collect::<Vec<_>>());
+            }
+        }
     }
 
     #[test]

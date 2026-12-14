@@ -58,9 +58,9 @@ pub(super) fn raster(panel: &Panel, look: Look) -> Picture {
         match &row.band {
             Band::Title => {
                 pic.rect([0, 0, width, b], 0, p.bg);
-                Font(Logo, px(24)).draw(&mut pic, "VODKA", [left, edge(11), mid], Left, p.fg);
+                Font(Logo, px(30)).draw(&mut pic, "VODKA", [left, edge(13), mid], Left, p.fg);
                 pic.rect(
-                    [edge(11), t + px(16), edge(11) + one, b - px(16)],
+                    [edge(13), t + px(16), edge(13) + one, b - px(16)],
                     0,
                     p.border_strong,
                 );
@@ -68,7 +68,7 @@ pub(super) fn raster(panel: &Panel, look: Look) -> Picture {
                     title.draw(
                         &mut pic,
                         &name.text,
-                        [edge(13), edge(40), mid],
+                        [edge(15), edge(40), mid],
                         Left,
                         p.fg,
                     );
@@ -121,7 +121,7 @@ pub(super) fn raster(panel: &Panel, look: Look) -> Picture {
                 }
                 if let [name, value, when] = spans.as_slice() {
                     let editing = matches!(row.band, Band::Setting { editing: true, .. });
-                    let (l, r) = (edge(value.column), edge(when.column) - px(32));
+                    let (l, r) = (edge(value.column), edge(when.column - 3));
                     body.draw(
                         &mut pic,
                         &name.text,
@@ -142,32 +142,36 @@ pub(super) fn raster(panel: &Panel, look: Look) -> Picture {
                         toggle: Some(on), ..
                     } = row.band
                     {
-                        // Match .switch-track and its 18px thumb. The text
-                        // still distinguishes a default from an explicit value.
-                        let track = [l, mid - px(12), l + px(42), mid + px(12)];
-                        let thumb = if on { p.accent_fg } else { p.fg_muted };
+                        // The switch, option box and slider share the same
+                        // right edge. Derive the thumb from the scaled track
+                        // so the three margins stay identical at any DPI.
+                        let (width, height, inset) = (px(42), px(24), px(3));
+                        let top = (t + b - height) / 2;
+                        let track = [r - width, top, r, top + height];
+                        let radius = height / 2;
                         if on {
-                            pic.rect(track, px(12), p.accent);
+                            pic.rect(track, radius, p.accent);
                         } else {
-                            pic.rect(track, px(12), blend(p.surface_hover, p.fg, 0.18));
+                            pic.rect(track, radius, blend(p.surface_hover, p.fg, 0.18));
                             pic.rect(
-                                [l + one, track[1] + one, track[2] - one, track[3] - one],
-                                px(11),
+                                [track[0] + one, top + one, r - one, track[3] - one],
+                                radius - one,
                                 p.surface_hover,
                             );
                         }
-                        let cx = l + px(if on { 30 } else { 12 });
+                        let diameter = height - 2 * inset;
+                        let x = if on { r - inset - diameter } else { track[0] + inset };
                         pic.rect(
-                            [cx - px(9), mid - px(9), cx + px(9), mid + px(9)],
-                            px(9),
-                            thumb,
+                            [x, top + inset, x + diameter, track[3] - inset],
+                            diameter / 2,
+                            if on { p.accent_fg } else { p.fg_muted },
                         );
-                        body.draw(
+                        small.draw(
                             &mut pic,
                             &value.text,
-                            [l + px(54), r, mid],
-                            Left,
-                            if editing { p.accent } else { p.fg },
+                            [l, track[0] - px(12), mid],
+                            Right,
+                            if editing { p.accent } else { p.fg_muted },
                         );
                     } else {
                         pic.rect([l, t + px(3), r, b - px(3)], px(8), bg);
@@ -189,10 +193,11 @@ pub(super) fn raster(panel: &Panel, look: Look) -> Picture {
                 } = row.band
                 {
                     let (l, r) = (edge(start), edge(end));
-                    let x = l + (u64::from(r - l) * u64::from(mark) / u64::from(u16::MAX)) as u32;
+                    let knob = px(7).min((r - l) / 2);
+                    let travel = r - l - 2 * knob;
+                    let x = l + knob + (u64::from(travel) * u64::from(mark) / u64::from(u16::MAX)) as u32;
                     pic.rect([l, mid - px(2), r, mid + px(2)], px(2), p.border_strong);
                     pic.rect([l, mid - px(2), x, mid + px(2)], px(2), p.accent);
-                    let knob = px(7);
                     pic.rect([x - knob, mid - knob, x + knob, mid + knob], knob, p.fg);
                     if let [name, value, reset, status] = spans.as_slice() {
                         body.draw(
