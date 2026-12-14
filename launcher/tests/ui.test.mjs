@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import test from 'node:test'
 import {
-  fovSlider, fovSetting, graphicsTabFields, automaticSwitchOptions, isBinarySwitchDef, launchFields, pathsReady,
+  fovSlider, fovSetting, postfxFields, automaticSwitchOptions, isBinarySwitchDef, launchFields, pathsReady,
   segmentedTitleControls, titleSwitchOff,
 } from '../src/controls.ts'
 import { setLanguage, t } from '../src/i18n.ts'
@@ -111,7 +111,7 @@ test('Arabic labels, keybind and console data bindings survive shared rendering'
 
 test('first-person FOV includes default and every angle in both slider directions', () => {
   const choices = Array.from({ length: 51 }, (_, i) => String(i + 70))
-  assert.equal(graphicsTabFields[graphicsTabFields.indexOf('first_person') + 1], 'first_person_fov')
+  assert.equal(postfxFields[postfxFields.indexOf('first_person') + 1], 'first_person_fov')
   for (const [position, value] of ['default', ...choices].entries()) {
     const slider = fovSlider(choices, value, 'Default')
     assert.equal(slider.index, position)
@@ -125,11 +125,10 @@ test('first-person FOV includes default and every angle in both slider direction
 
 // Exercise the delegated listener without starting Tauri or writing game settings.
 test('keyboard navigation moves focus without committing values or hijacking edits and key capture', async () => {
-  const { readFileSync } = await import('node:fs')
+  const { launcherScript, statements } = await import('./launcher-source.mjs')
   const { runInNewContext } = await import('node:vm')
   const { default: ts } = await import('typescript')
-  const source = ts.createSourceFile('main.ts', readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8'), ts.ScriptTarget.Latest)
-  const functions = source.statements.filter(fn => ts.isFunctionDeclaration(fn) &&
+  const functions = statements.filter(fn => ts.isFunctionDeclaration(fn) &&
     ['wireEvents', 'movePanelFocus', 'removeBinding'].includes(fn.name.text))
   const events = {}, clicks = [], captures = []
   let focused
@@ -157,7 +156,8 @@ test('keyboard navigation moves focus without committing values or hijacking edi
   const state = {
     Element: Control, HTMLElement: Control, HTMLButtonElement: class {},
     window: { addEventListener() {}, setInterval() {} }, app: { addEventListener() {} },
-    document: { documentElement: { dir: 'ltr' }, querySelectorAll: () => rows,
+    handleSettingsShortcut: () => false,
+    document: { documentElement: { dir: 'ltr' }, querySelector: () => null, querySelectorAll: () => rows,
       addEventListener(key, callback) { events[key] = callback } },
     el: id => ({ 'tab-Settings': rail, 'category-graphics': category, 'settings-content': pane })[id],
     tab: 'Settings', settingsTab: 'graphics', paletteOpen: false, updateInstalling: false,
@@ -166,9 +166,7 @@ test('keyboard navigation moves focus without committing values or hijacking edi
     bindingsState: { keys: { A: ['Shift', 'Enter'] } }, t: String, saves: [],
     persistBindings() { state.saves.push([...state.bindingsState.keys.A]) },
   }
-  runInNewContext(ts.transpileModule(functions.map(fn => fn.getText(source)).join('\n'), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
-  }).outputText, state)
+  runInNewContext(launcherScript(functions.map(fn => fn.getText()).join('\n')), state)
   state.wireEvents()
   const press = (key, props = {}) => {
     let prevented = false
@@ -176,7 +174,7 @@ test('keyboard navigation moves focus without committing values or hijacking edi
     return prevented
   }
   rail.focus()
-  for (const [key, expected] of [['ArrowRight', category], ['ArrowDown', first], ['ArrowDown', second]]) {
+  for (const [key, expected] of [['ArrowRight', category], ['ArrowRight', first], ['ArrowDown', second]]) {
     assert.ok(press(key))
     assert.equal(focused, expected)
   }

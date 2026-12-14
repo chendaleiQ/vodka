@@ -108,7 +108,16 @@ const singleKeyActions = [
 const boot = {
   systemLanguage: 'zh-CN',
   appVersion: JSON.parse(fs.readFileSync(path.join(launcher, 'package.json'), 'utf8')).version,
-  config: { language: 'auto', theme: { preset: 'ember', colors: {} }, launch, paths },
+  firstRun: false,
+  startupStatus: null,
+  platform: {
+    updateMode: 'automatic', archive: 'vodka-win64.zip', profile: true, agility: true, shortcut: true,
+    requiredChecks: [], actions: [], runtimeDir: null, core: paths.larpExe, shaderDir: null,
+    dataDir: paths.dataDir, cacheDir: paths.cacheDir, logs: 'D:/VODKA/logs',
+    runnerChoices: [], defaultPins: {}, pickers: [], prefixes: null, importPath: null, keyHints: [], messages: [],
+  },
+  configPath: 'D:/VODKA/launcher-config.json',
+  config: { rememberWindowState: true, language: 'auto', theme: { preset: 'ember', colors: {} }, launch, paths },
   notice: null,
   defaultLaunch: launch,
   singleKeyActions,
@@ -171,7 +180,7 @@ async function replay(browser, scale) {
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
   page.on('console', (msg) => {
-    if (msg.type() === 'error' || msg.text().startsWith('Unhandled')) errors.push(msg.text())
+    if (msg.type() === 'error' || msg.type() === 'warning') errors.push(msg.text())
   })
   const cdp = await ctx.newCDPSession(page)
   await cdp.send('DOM.enable')
@@ -188,6 +197,7 @@ async function replay(browser, scale) {
     ({ boot, keys }) => {
       let id = 0
       const settings = {}
+      const backups = []
       const files = ['ViceHook.dll', 'Kerosene.asi'].map((name) => ({
         name,
         enabled: true,
@@ -223,7 +233,7 @@ async function replay(browser, scale) {
         invoke: async (cmd, payload) => {
           if (cmd === 'bootstrap') return structuredClone(boot)
           if (cmd === 'check_path' && payload.key === 'gameDir' && !boot.config.paths.gameDir) throw 'Not set'
-          if (cmd === 'check_path') return null
+          if (cmd === 'check_path' || cmd === 'inspect_game_dir') return null
           if (cmd === 'load_bindings' || cmd === 'save_bindings' || cmd === 'reset_bindings') {
             if (cmd !== 'load_bindings') {
               bindings = structuredClone(cmd === 'reset_bindings' ? defaults : payload.bindings)
@@ -248,6 +258,19 @@ async function replay(browser, scale) {
             }
           if (cmd === 'runtime_status' || cmd === 'pc_checks' || cmd === 'find_saves') return []
           window.commands.push(cmd)
+          if (cmd === 'current_saves') return {
+            dataDir: payload.dataDir, path: payload.dataDir + '/saves', slots: 2, newest: 1780300800, label: null,
+          }
+          if (cmd === 'list_save_backups') return structuredClone(backups)
+          if (cmd === 'backup_saves') {
+            const backup = {
+              id: 'manual-1', path: payload.dataDir + '/backups/manual-1',
+              created: 1780300900, slots: 2, reason: 'Manual backup',
+            }
+            backups.push(backup)
+            window.writes.push({ cmd, dataDir: payload.dataDir })
+            return backup
+          }
           if (cmd === 'save_settings') {
             window.writes.push({ cmd, changes: payload.changes })
             for (let [k, v] of Object.entries(payload.changes))
@@ -262,7 +285,7 @@ async function replay(browser, scale) {
           }
           if (cmd === 'load_settings') return { ...settings }
           if (cmd === 'check_update') return { updateAvailable: false, currentVersion: boot.appVersion }
-          if (cmd === 'previous_releases') return [{ latestVersion: '0.9.9', assetSize: 100000000 }]
+          if (cmd === 'previous_releases') return [{ latestVersion: '1.0.3', assetSize: 100000000 }]
           if (cmd === 'plugin:window|inner_size') return { width: 1040, height: 700 }
           if (cmd === 'plugin:window|scale_factor') return 1
           if (cmd === 'plugin:window|is_maximized') return false
@@ -284,6 +307,9 @@ async function replay(browser, scale) {
   )
   await page.goto('https://offline.invalid/')
   await page.waitForSelector('#topbar-launch')
+  assert.equal(page.url(), 'https://offline.invalid/')
+  assert.equal(await page.title(), 'VODKA')
+  assert.equal(await page.locator('vite-error-overlay').count(), 0)
 
   async function snap(name) {
     const frame = name + '-' + id + '.png'
@@ -346,7 +372,7 @@ async function replay(browser, scale) {
   await key('ArrowRight')
   await focused('#category-graphics')
   await snap('02-category')
-  await key('ArrowDown', 'ArrowDown', 'ArrowDown')
+  await key('ArrowRight', 'ArrowDown', 'ArrowDown')
   await focused('#setting-hdr')
   await snap('03-switch')
   const styles = await page.evaluate(() => {
@@ -368,7 +394,7 @@ async function replay(browser, scale) {
   await snap('04-toggled')
   await key('Space')
   await focused('#setting-hdr:not(:checked)')
-  await key('Escape', 'ArrowRight', 'ArrowRight', 'ArrowRight')
+  await key('Escape', 'End', 'ArrowUp', 'ArrowUp', 'ArrowUp')
   await focused('#category-game')
   await snap('05-game')
   await key('Tab')
@@ -395,7 +421,7 @@ async function replay(browser, scale) {
   await snap('09-palette')
   await key('Escape')
   await focused('#palette-trigger')
-  await key('Escape', 'ArrowLeft')
+  await key('Escape', 'ArrowUp', 'ArrowUp')
   await focused('#category-keybinds')
   await snap('10-controls')
   await page.locator('.kb-pill-key').first().focus()
@@ -405,7 +431,8 @@ async function replay(browser, scale) {
   await focused('[data-kb-cancel]')
   await key('Escape')
   await focused('.kb-pill-key')
-  await key('Escape', 'ArrowLeft')
+  await key('Escape', 'Home', 'ArrowDown')
+  await focused('#category-upscaling')
   await snap('11-upscaling')
   await key('Control+k')
   await focused('#setting-search')
@@ -414,7 +441,7 @@ async function replay(browser, scale) {
   await focused('#setting-search')
   assert.equal(await page.locator('#setting-search').inputValue(), '')
   await snap('12-advanced')
-  await key('Escape', 'Escape', 'ArrowDown')
+  await key('Escape', 'Escape', 'ArrowDown', 'ArrowDown')
   await focused('#tab-Mods')
   await page.locator('[data-mod]').first().waitFor()
   await key('ArrowRight', 'Tab')
@@ -442,7 +469,7 @@ async function replay(browser, scale) {
   await page.locator('#tab-Settings').click()
   await page.mouse.move(3, 3)
   const calls = (cmd) => page.evaluate((cmd) => window.writes.filter((r) => r.cmd === cmd).length, cmd)
-  await key('ArrowRight', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'Enter', 'Escape', 'Tab')
+  await key('ArrowRight', 'ArrowRight', 'ArrowDown', 'ArrowDown', 'Enter', 'Escape', 'Shift+Tab')
   await focused('#reset-tab-btn')
   await page.keyboard.down('Enter')
   await page.keyboard.down('Enter')
@@ -461,12 +488,13 @@ async function replay(browser, scale) {
   await snap('18-reset-approve')
   await key('Enter')
   await page.locator('dialog').waitFor({ state: 'detached' })
-  await focused('#reset-tab-btn')
+  await page.locator('#reset-tab-btn:disabled').waitFor()
+  await focused('#category-graphics')
   await snap('19-reset-done')
   assert.equal(await calls('save_settings'), 2)
   assert.equal(await page.evaluate(() => window.writes.at(-1).changes.hdr), 'default')
   assert.equal(await page.evaluate(() => window.settings.hdr), undefined)
-  await key('Shift+Tab', 'ArrowRight', 'ArrowRight')
+  await key('ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowDown')
   // Delete on a live binding clears it. On a new slot it must cancel without writing.
   await page.locator('#bind-MoveUp-0').waitFor()
   await page.locator('#bind-MoveUp-0').focus()
@@ -487,7 +515,7 @@ async function replay(browser, scale) {
   await page.locator('[data-kb-special="0x2E"]').click()
   await snap('22-bind-delete')
   assert.deepEqual(await page.evaluate(() => window.writes.at(-1).bindings.keys.MoveUp), ['0x2E'])
-  await key('Escape', 'Tab', 'Enter')
+  await key('Escape', 'Shift+Tab', 'Enter')
   await focused('dialog button:not(.primary)')
   await snap('23-reset-bindings')
   await key('Escape')
@@ -496,8 +524,8 @@ async function replay(browser, scale) {
   assert.equal(await calls('reset_bindings'), 0)
   await key('Enter', 'ArrowRight', 'Space')
   await page.locator('dialog').waitFor({ state: 'detached' })
-  await page.locator('#reset-tab-btn:enabled').waitFor()
-  await focused('#reset-tab-btn')
+  await page.locator('#reset-tab-btn:disabled').waitFor()
+  await focused('#category-keybinds')
   await snap('24-bindings-restored')
   assert.equal(await calls('reset_bindings'), 1)
   assert.deepEqual(await page.evaluate(() => window.writes.at(-1).bindings.keys.MoveUp), ['W'])
@@ -507,6 +535,34 @@ async function replay(browser, scale) {
     await page.evaluate(() => window.writes.map((r) => [r.cmd, r.changes?.hdr, r.bindings?.keys.MoveUp])),
   )
 
+  await page.locator('#tab-Saves').click()
+  await page.locator('#saves-backup:enabled').click()
+  const restore = page.locator('[data-backup-row="manual-1"] [data-action="saves-restore"]')
+  await restore.waitFor()
+  assert.equal(await calls('backup_saves'), 1)
+  assert.equal(await page.evaluate(() => window.writes.at(-1).dataDir), paths.dataDir)
+  await restore.scrollIntoViewIfNeeded()
+  await snap('26-saves')
+  await restore.click()
+  await focused('dialog button:not(.primary)')
+  await snap('27-restore')
+  await key('ArrowRight')
+  await focused('dialog .primary')
+  await key('Escape')
+  await page.locator('dialog').waitFor({ state: 'detached' })
+  assert.equal(await page.evaluate(() => window.commands.includes('restore_saves')), false)
+  await page.locator('#rail-update-btn').click()
+  await page.locator('#menu-check').click()
+  await page.locator('#update-result:not([hidden])').waitFor()
+  assert.match(await page.locator('#menu-check').getAttribute('title'), /chendaleiQ\/vodka/)
+  await snap('28-updates')
+  await page.locator('#menu-versions').click()
+  await focused('dialog select')
+  await key('Escape')
+  await page.locator('dialog').waitFor({ state: 'detached' })
+  await focused('#rail-update-btn')
+  assert.equal(await page.evaluate(() => window.commands.includes('install_update')), false)
+  assert.deepEqual(errors, [])
   await ctx.close()
 }
 
@@ -519,7 +575,7 @@ async function run() {
   try {
     report.chromium = browser.version()
     for (const scale of [1, 1.25]) await replay(browser, scale)
-    assert.equal(new Set(report.frames.map((f) => f.frame)).size, 50)
+    assert.equal(new Set(report.frames.map((f) => f.frame)).size, 56)
     assert.equal(report.samples.length, 2 * Object.values(probes).flat().length)
   } finally {
     await browser.close()

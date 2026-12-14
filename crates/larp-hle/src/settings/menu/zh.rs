@@ -16,6 +16,8 @@ pub(super) fn setting(key: &str) -> Option<Description> {
         "upscaler_sharpening" => ("超分辨率锐化", "设置放大后画面的锐化强度。DLSS 可用 AMD RCAS 或 CAS，FSR 使用内置 RCAS，游戏自带超分辨率不进行此锐化。"),
         "upscaler_sharpener" => ("DLSS 锐化滤镜", "选择可抑制振铃、减少噪点的 AMD RCAS（默认），或增强细节对比度的 AMD CAS。可即时切换。"),
         "ray_reconstruction" => ("光线重建", "用 DLSS 对光线追踪反射和阴影降噪。需要 nvngx_dlssd.dll。游戏的空间滤镜在启动时配置。"),
+        "neural_rendering" => ("神经渲染（DLSS 5）", "实验功能。需 RTX 50 和 DLSS、FSR 或 XeSS 超分辨率。请将 NVIDIA 签名的 nvngx_dlssnr.dll 放入 dlss 目录。会降低帧率并占用显存。"),
+        "neural_rendering_scale" => ("神经渲染分辨率", "调整模型处理画面的分辨率。调低后可减轻显卡负担，但会减少细节。显示分辨率保持不变。"),
         "frame_generation" => ("帧生成", "每帧插入 1 至 3 帧，需开启 DLSS、FSR 或 XeSS 超分辨率。FSR 为 2x。XeSS 在 NVIDIA 和 AMD 上为 2x，在 Intel Arc 上最高为 4x。"),
         "frame_generator" => ("帧生成技术", "DLSS 需 RTX 40/50 或 MFG-Unlocker。FSR 支持 2x。XeSS 需在 vodka.exe 旁的 xess/ 放入 libxess_fg.dll 和 libxell.dll，重启后生效。"),
         "reflex" => ("NVIDIA Reflex", "使驱动尽量延后每帧的游戏更新，减少输入延迟。「增强」还会使显卡保持最高频率。适用于 NVIDIA 显卡。"),
@@ -325,6 +327,19 @@ pub(super) fn shortcut<'a>(key: &'a str, action: &'a str) -> (&'a str, &'a str) 
 pub(super) fn status(raw: &str) -> String {
     match raw {
         "" => String::new(),
+        "Waiting for depth and motion vectors from DLSS, FSR or XeSS." => "正在等待 DLSS、FSR 或 XeSS 提供深度和运动矢量。".into(),
+        "Requires a GeForce RTX 50 GPU on Windows. Restart to retry." => "需要 Windows 和 GeForce RTX 50 系列显卡。".into(),
+        "Missing NVIDIA-signed dlss/nvngx_dlssnr.dll. Restart to retry." => "缺少 NVIDIA 签名的 dlss/nvngx_dlssnr.dll，补齐后请重启。".into(),
+        "Invalid NVIDIA signature on nvngx_dlssnr.dll. Restart to retry." => "nvngx_dlssnr.dll 的 NVIDIA 签名无效，更换后请重启。".into(),
+        "The NVIDIA NGX core is unavailable. Restart to retry." => "NVIDIA NGX 核心不可用，请重启后重试。".into(),
+        "Use absolute local NGX model folders without redirects. Restart to retry." => "NGX 模型目录须使用本机绝对路径，不能重定向。修改后请重启。".into(),
+        "Cannot verify all local copies of nvngx_dlssnr.dll. Restart to retry." => "无法验证所有本地 nvngx_dlssnr.dll 文件，请检查后重启。".into(),
+        "Insufficient local GPU memory for Neural Rendering. Restart to retry." => "显存不足，无法开启神经渲染。请重启后重试。".into(),
+        "Unavailable. See local log for details. Restart to retry." => "功能不可用，详情请查看本地日志。请重启后重试。".into(),
+        _ if raw.starts_with("Active at ") && raw.ends_with("% resolution.") => raw
+            .replace("Active at ", "当前分辨率为 ")
+            .replace("% resolution.", "%。")
+            .replace(" Pending ", "等待切换至 "),
         "Crowd density hooks are unavailable for this build." => "当前版本不支持调整行人密度。".into(),
         "Traffic density hooks are unavailable for this build." => "当前版本不支持调整车流密度。".into(),
         "now: windowed" => "当前为窗口化模式。".into(),

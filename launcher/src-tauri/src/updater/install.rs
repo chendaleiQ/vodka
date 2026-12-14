@@ -1049,7 +1049,10 @@ mod tests {
         // fresh installs only. Catch additions before publishing the release.
         let archive = ZipArchive::new(file).unwrap();
         for name in archive.file_names() {
-            if name.starts_with("mods/") || name.starts_with("licenses/") {
+            if name.starts_with("mods/")
+                || name.starts_with("licenses/")
+                || name.starts_with("shader-replace/")
+            {
                 assert!(
                     allowed_release_entry(name).is_some(),
                     "Unmanaged file: {name}"
@@ -1082,6 +1085,14 @@ mod tests {
                     root.join(path).is_file(),
                     "Missing installed component: {path}"
                 );
+            }
+            // Older integrated releases deliberately lack newer shader sidecars.
+            // Only the package built from this checkout must match the whole list.
+            if tag == format!("v{CURRENT_VERSION}") {
+                for name in crate::pcsetup::RELEASE_SHADERS {
+                    let path = root.join("shader-replace").join(name);
+                    ensure!(path.metadata()?.len() > 0, "Empty installed shader: {name}");
+                }
             }
             history::verify_pair(&tag, &fs::read(&core)?, &fs::read(target)?)
         })

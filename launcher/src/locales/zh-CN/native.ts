@@ -143,6 +143,12 @@ const messages: Record<string, string> = {
   'VISE item no longer listed. Refresh and try again.': '此 VISE 项目已不在列表中，请刷新后重试。',
   'Multiple copies of this VISE item exist': '存在此 VISE 项目的多个副本。',
   'VISE item state changed. Refresh and try again.': 'VISE 项目状态已更改，请刷新后重试。',
+  'Backing up saves before installing the update': '安装更新前备份存档失败',
+  'Stop the current operation before changing saves.': '请先停止当前操作，再更改存档。',
+  'Saves changed. Review the import again.': '存档已更改，请重新确认要导入的存档。',
+  'Backup already exists. Please retry.': '备份已存在，请重试。',
+  'Invalid save backup ID': '存档备份 ID 无效。',
+  'no complete committed save version': '找不到完整保存的存档版本。',
   'Missing destination drive': '找不到目标磁盘。',
   'Copying the saves': '无法复制存档',
   'Checking the current saves': '无法检查当前存档',
@@ -175,7 +181,7 @@ const messages: Record<string, string> = {
   'Game Assertion / Breakpoint (0x80000003): Check data\\7952987A\\crashes.log for the +0x offset, or verify your game files.': '游戏断言失败或触发断点（0x80000003）。请在 data\\7952987A\\crashes.log 中查看 +0x 偏移量，或校验游戏文件。',
   'Unsupported GPU (exit 78): Your GPU does not support DirectX 12 Hardware Ray Tracing (DXR), which the game requires (RTX 20-series / RX 6000-series or newer).': '显卡不受支持（退出码 78）。游戏需要 DirectX 12 硬件光线追踪（DXR）支持，请使用 RTX 20 系列、RX 6000 系列或更新的显卡。',
   'Direct3D 12 reported an invalid SDK configuration (0x887E0003). Check the Agility SDK in Runtimes.': 'Direct3D 12 报告 SDK 配置无效（0x887E0003）。请在「运行库」中检查 Agility SDK。',
-  'Update your GPU driver, try with Frame Generation and Built-in MFG-Unlocker off, and click Play again. If it keeps happening, report it on GitHub with your logs (Console -> Open Logs Folder).': '请更新显卡驱动，尝试关闭帧生成和内置 MFG-Unlocker，再点击「开始游戏」。如果仍然出现此问题，请在 GitHub 上反馈并附上日志（控制台 → 打开日志文件夹）。',
+  'Update your GPU driver, try with Frame Generation and Built-in MFG-Unlocker off, and click Play again. If it keeps happening, report it on GitHub with your logs (Logs -> Open Logs Folder).': '请更新显卡驱动，尝试关闭帧生成和内置 MFG-Unlocker，再点击「开始游戏」。如果仍然出现此问题，请在 GitHub 上反馈并附上日志（日志 → 打开日志文件夹）。',
   'The GPU driver reset: update your graphics driver, use Series S on 8 GB cards, and close browsers and overlays.': '显卡驱动已重置。请更新显卡驱动，关闭浏览器和叠加层。显存为 8 GB 时请使用 Series S。',
   'Windows ran out of memory: set your pagefile to System Managed and close other heavy apps.': 'Windows 内存不足。请将页面文件设为由系统管理，并关闭其他占用大量资源的程序。',
   'It came from DLSS / Frame Generation: turn off Built-in MFG-Unlocker or Frame Generation and update your NVIDIA driver.': '错误来自 DLSS 或帧生成。请关闭内置 MFG-Unlocker 或帧生成，并更新 NVIDIA 驱动。',
@@ -234,7 +240,9 @@ const formatted: readonly [RegExp, string][] = [
   [/^Invalid VISE (plugin|script) name$/, 'VISE 插件或脚本名称无效。'],
   [/^Choose a plain copy of your saves without links or special files\. Found (.+)$/, '请选择不含链接或特殊文件的普通存档副本。检测到 $1。'],
   [/^Save changed while copying (.+)$/, '复制期间存档发生了变化：$1'],
-  [/^Import failed \((.+)\)\. Restore your previous saves from (.+)$/, '存档导入失败（$1）。请从 $2 恢复原有存档。'],
+  [/^Backup at (.+) is incomplete\. Expected (\d+) slots, found (\d+)\.$/, '备份不完整：$1。应有 $2 个存档位，实际找到 $3 个。'],
+  [/^(?:Import|Installing the imported saves) failed \((.+)\)\. Restore your previous saves from (.+)$/, '存档导入失败（$1）。请从 $2 恢复原有存档。'],
+  [/^Installing the restored saves failed \((.+)\)\. Restore your previous saves from (.+)$/, '存档还原失败（$1）。请从 $2 恢复原有存档。'],
   [/^(.+) exceeds the download size limit$/, '$1 超过下载大小限制。'],
   [/^(.+) exceeds the file size limit$/, '$1 超过文件大小限制。'],
   [/^Finding (.+) in the runtime archive$/, '运行库压缩包中找不到 $1'],
@@ -245,6 +253,27 @@ const formatted: readonly [RegExp, string][] = [
   [/^Removing foreign shader file (.+)$/, '无法移除外来着色器文件：$1'],
   [/^Nothing to apply for (.+)$/, '$1 没有需要应用的更改。'],
   [/^GPU failure \((0x[\da-f]+)\)\. Check the driver and see launcher\.log for details\.$/i, '显卡发生错误（$1）。请检查显卡驱动，详情见 launcher.log。'],
+]
+
+// Save errors carry a path or slot name. Match individual contexts so a
+// following filesystem error can still be translated separately.
+const saveContexts: readonly [string, string][] = [
+  ['Expected a regular directory at ', '此处应为普通文件夹'],
+  ['Backup no longer exists at ', '备份已不存在'],
+  ['Incomplete backup at ', '备份不完整'],
+  ['Invalid backup record at ', '备份记录无效'],
+  ['Backup ID mismatch at ', '备份 ID 不匹配'],
+  ['Writing backup record for ', '无法写入备份记录'],
+  ['Creating backup at ', '无法创建备份'],
+  ['No saves to back up at ', '此处没有可备份的存档'],
+  ['No saves at ', '此处没有存档'],
+  ['Copying backup from ', '无法复制备份'],
+  ['Restoring backup from ', '无法还原备份'],
+  ['Installing the restored saves at ', '无法写入还原的存档'],
+  ['Installing the imported saves at ', '无法写入导入的存档'],
+  ['Preserving the save date on ', '无法保留存档时间'],
+  ['Keeping current slot ', '无法保留当前存档位'],
+  ['Cannot preserve save slot ', '无法保留存档位'],
 ]
 
 const operations: Record<string, string> = {
@@ -258,15 +287,21 @@ const processKinds: Record<string, string> = {
 const failures: readonly [RegExp, string][] = [
   [/^ended unexpectedly$/, '意外结束。'],
   [/^ended with exit code (-?\d+) \((0x[\da-f]+)\)$/i, '已结束，退出码为 $1（$2）。'],
-  [/^stopped unexpectedly \(0xC0000409\)\. This code alone does not identify the cause\. Check launcher\.log for the last error \(Console → Open Logs Folder\)\.$/, '意外停止（0xC0000409）。仅凭此代码无法确定原因。请在「控制台 → 打开日志文件夹」中查看 launcher.log 的最后一条错误。'],
+  [/^stopped unexpectedly \(0xC0000409\)\. This code alone does not identify the cause\. Check launcher\.log for the last error \((?:Console|Logs) → Open Logs Folder\)\.$/, '意外停止（0xC0000409）。仅凭此代码无法确定原因。请在「日志 → 打开日志文件夹」中查看 launcher.log 的最后一条错误。'],
   [/^stopped because LLVM ran out of memory \((0x[\da-f]+)\)\. Close heavy apps and check the Windows pagefile\.$/i, '因 LLVM 内存不足而停止（$1）。请关闭占用大量资源的程序，并检查 Windows 页面文件。'],
+  [/^stopped because LLVM ran out of memory \((0x[\da-f]+)\)\. Close heavy apps and check RAM and swap in System\.$/i, '因 LLVM 内存不足而停止（$1）。请关闭占用大量资源的程序，并在「系统」中检查内存和交换空间。'],
   [/^stopped after a reported GPU failure \(exit (0x[\da-f]+)\)\. Check launcher\.log for the device error\.$/i, '在显卡报错后停止（退出码 $1）。请查看 launcher.log 中的设备错误。'],
-  [/^stopped on an illegal instruction \(0xC000001D\)(?: at (.+))?\. Include your CPU model and launcher\.log in the report \(Console → Open Logs Folder\)\.$/, '因非法指令而停止（0xC000001D）$1。请在反馈中附上 CPU 型号和 launcher.log（控制台 → 打开日志文件夹）。'],
-  [/^stopped on an internal VODKA error(.*?): (.+)\. Update VODKA to the latest version; if it still happens, report it on GitHub with your logs \(Console → Open Logs Folder\)\.$/, '因 VODKA 内部错误而停止$1：$2。请将 VODKA 更新至最新版，如仍然出错，请在 GitHub 上反馈并附上日志（控制台 → 打开日志文件夹）。'],
+  [/^stopped on an illegal instruction \(0xC000001D\)(?: at (.+))?\. Include your CPU model and launcher\.log in the report \((?:Console|Logs) → Open Logs Folder\)\.$/, '因非法指令而停止（0xC000001D）$1。请在反馈中附上 CPU 型号和 launcher.log（日志 → 打开日志文件夹）。'],
+  [/^stopped on an internal VODKA error(.*?): (.+)\. Update VODKA to the latest version; if it still happens, report it on GitHub with your logs \((?:Console|Logs) → Open Logs Folder\)\.$/, '因 VODKA 内部错误而停止$1：$2。请将 VODKA 更新至最新版，如仍然出错，请在 GitHub 上反馈并附上日志（日志 → 打开日志文件夹）。'],
 ]
 
 function message(text: string, t: (key: string) => string): string | undefined {
   if (Object.hasOwn(messages, text)) return messages[text]
+  if (!text.includes(': ')) {
+    for (const [prefix, label] of saveContexts) {
+      if (text.startsWith(prefix)) return label + '：' + text.slice(prefix.length)
+    }
+  }
   const json = /^(.+) at line (\d+) column (\d+)$/.exec(text)
   if (json && !json[1].includes(': ')) return '第 ' + json[2] + ' 行第 ' + json[3] + ' 列：' + (Object.hasOwn(messages, json[1]) ? messages[json[1]] : json[1])
   const setting = /^Invalid value for (.+)$/.exec(text)
@@ -280,7 +315,7 @@ function message(text: string, t: (key: string) => string): string | undefined {
     }
     const cpp = /^stopped on an error the game or a graphics component did not handle \(0xE06D7363\)(?:: the game said "(.+)"| (\(.+\)))?\. (.+)$/.exec(reason)
     if (cpp) return name + '因游戏或图形组件未处理的异常而停止（0xE06D7363）'
-      + (cpp[1] ? '。游戏提示：「' + cpp[1] + '」' : cpp[2] ?? '') + '。' + (Object.hasOwn(messages, cpp[3]) ? messages[cpp[3]] : cpp[3])
+      + (cpp[1] ? '。游戏提示：「' + cpp[1] + '」' : cpp[2] ?? '') + '。' + (Object.hasOwn(messages, cpp[3]) ? messages[cpp[3]] : t(cpp[3]))
   }
   for (const [pattern, replacement] of formatted) {
     if (pattern.test(text)) return text.replace(pattern, replacement)

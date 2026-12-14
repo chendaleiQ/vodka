@@ -5,7 +5,9 @@ from pathlib import Path
 import re
 import subprocess
 
-FILES = ('launcher/src/shell.css', 'launcher/src/mods.css', 'launcher/src/style.css')
+FILES = ('launcher/src/shell.css', 'launcher/src/mods.css', 'launcher/src/style.css',
+         'launcher/src/pages/first-run.css', 'launcher/src/pages/settings/settings.css',
+         'launcher/src/pages/saves.css', 'launcher/src/pages/system.css')
 # Skip nested rules, comments, global elements, variables, positioning, icons
 # and media dimensions. Keep any property already using a theme variable.
 RULE = re.compile(r'(?:^|(?<=[{}]))\s*([.#][\w-]+(?:[ .#:>\w-]*[\w-])?)\s*\{([^{}]*)\}', re.M)

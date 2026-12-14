@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 
 PATCH = 'integration/kerosene.patch'
-CSS = re.compile(r'launcher/src/(?:shell|style|mods|theme)\.css')
+CSS = re.compile(r'launcher/src/(?:shell|style|mods|theme|pages/(?:first-run|saves|system|settings/settings))\.css')
 LOCALE = re.compile(r'launcher/src/locales/(?:[a-z]{2}(?:-[A-Z]{2})?|zh-CN/native)\.ts')
 ZH = 'crates/larp-hle/src/settings/menu/zh.rs'
 HUD = 'crates/larp-gpu/src/overlay.rs'

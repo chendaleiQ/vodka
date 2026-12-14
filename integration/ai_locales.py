@@ -152,7 +152,8 @@ def _frontend(root):
         r"(?:\b(?:t|tx|backendText)\(\s*|\b(?:label|shortLabel|help|description|placeholder|title|"
         r"offHint|tagline|message|detail|pad):\s*)"
         rf"({LITERAL})(?=\s*[,}})\]])")
-    for path in sorted((root / 'launcher/src').glob('*.ts')):
+    source = root / 'launcher/src'
+    for path in sorted([*source.glob('*.ts'), *(source / 'pages').rglob('*.ts')]):
         for match in pattern.finditer(_code(_read(path))):
             yield ast.literal_eval(match[1])
     settings = root / 'crates/larp-game/src/settings.rs'

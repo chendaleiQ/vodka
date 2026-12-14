@@ -6,11 +6,13 @@
 
 1. 退出游戏和启动器，运行安装包。已有 VODKA 时选择原安装目录。手动装过其他加载器的用户，建议先备份或使用独立目录。启动器沿用原版设置位置。
 2. 在「模组」查看两个组件的版本与状态。开启原生模组、ViceHook 和 Kerosene 后，默认用 **F4** 打开扩展菜单。**F7** 由 VODKA 切换第一人称，**F9** 查看性能，**F10** 修改画面和控制。Kerosene 默认使用 VODKA 主题。旧版圣诞主题首次迁移会切回 VODKA，可在 F4 外观菜单中重新选择，其他自选主题保留。
-3. 在「设置 → 游戏与路径 → 启动器语言」选择「简体中文」后重新启动游戏。F4、F9、F10 和编译提示支持简中。F4 如果之前单独指定了其他语言，可在它的「设置 → 语言」切换。游戏文字与字幕由「游戏语言」控制。
+3. 在「设置 → 游戏与启动器 → 外观与语言 → 启动器语言」选择「简体中文」后重新启动游戏。F4、F9、F10 和编译提示支持简中。F4 如果之前单独指定了其他语言，可在它的「设置 → 语言」切换。游戏文字与字幕由「游戏语言」控制。
 4. F4（VODKA 主题）和 F10 用上下键选行，回车或手柄 A 进入或直接切换开关。普通列表、滑杆用左右键预览，回车或 A 确认。Esc、退格或 B 先取消预览，再按一次才返回。实时调色、时钟和带独立按键提示的操作按屏幕说明使用。
-5. 改键时 Esc 或手柄 B 取消，Delete 清除。F10 用 Tab、PgUp、PgDn 或手柄肩键换页，恢复默认键位需要再次确认。F4 重置界面、重置快捷键和临时停用 Kerosene前也会要求确认。F9 依次切换简洁、详细和关闭。
+5. 改键时 Esc 或手柄 B 取消，Delete 清除。F10 用 Tab、PgUp、PgDn 或手柄肩键换页，恢复默认键位需要再次确认。F4 重置界面、重置快捷键和临时停用 Kerosene 前也会要求确认。F9 依次切换简洁、详细和关闭。
 6. 启动器支持鼠标和键盘。用 Tab 移动焦点，方向键切换分类或选择设置行，回车或空格操作开关。重置本页和切换版本时默认选中取消。按 Esc 退出弹窗，焦点回到原来的控件。
 7. 后续通过启动器「检查更新」安装并重启，或再次运行上面的安装包。自更新和回退只读取本仓库的 1.x 整合版。首次从官方版迁移请运行一次整合版安装包。
+
+从整合版 1.0.0 至 1.0.3 升级时，新启动器会自动补齐旧更新器跳过的着色器绑定文件。首次运行可能重新编译，请保留缓存。使用自定义着色器、安装目录不可写或提示缺文件时，请关闭游戏和启动器，运行完整安装包。
 
 本仓库每 10 分钟检查两个上游的 GitHub 正式发布，包含被上游标记为正式发布的 Kerosene alpha。普通提交、未发布的标签和预发布版不触发打包。仅在构建前按需用 Muse Ember 1.1 补译、适配界面和处理部分冲突，安装后无需 AI 账号。冲突未解决或测试失败时保留上一个可用版本。安装包不含游戏和存档。当前组件版本、构建方式、许可及验证范围见 [整合说明](integration/README.md)。特别致谢 KLVS and Z-ROX。下方保留上游 VODKA 说明，其中的镜像、Linux 包及旧版回退范围只适用于原版。
 
@@ -236,6 +238,7 @@ Optional environment variables for troubleshooting are listed below. Restart the
 | `LARP_HOST_RAM_FLOOR_MB=768` | Skip new optional GPU copies when free system memory drops below 768 MiB. Off by default. Host copies may take more memory and run slower. |
 | `LARP_THIN_PRIORITY=normal` | Restore the previous translator thread priority and Windows power policy. |
 | `LARP_BG_ECORES=0` | Disable background efficiency-core placement on hybrid CPUs. |
+| `LARP_ADAPTIVE_MIP_LIMITS=1` | Experimental. Allow up to four times as many texture requests per frame after two slow frames. Keeps the game's page budget and returns to normal under RAM or VRAM pressure. Off by default. |
 | `LARP_IN_WORLD_PIPELINE_WORKERS=2` | Limit pipeline workers after startup to two, capped by the startup worker count. |
 | `LARP_LAZY_PIPELINES=1` | Skip replay of the full pipeline list. Compute, bake, cull and previously used graphics pipelines still load at startup. Leave Lazy Pipeline Compilation off for the smoothest first visit to a scene. |
 | `LARP_PIPELINE_BANNER=startup` | Show compilation progress only during startup. The launcher's hide option still takes precedence. |

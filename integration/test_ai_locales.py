@@ -42,6 +42,11 @@ const formatted: readonly [RegExp, string][] = [
         self.assertCountEqual(calls, translations.keys())
         self.assertEqual(ai.adapt(self.root, self.kerosene, lambda *_: self.fail('duplicate request')), [])
 
+    def test_nested_settings_pages_are_checked_after_the_launcher_split(self):
+        self.write('launcher/src/pages/settings/rows.ts', "tx('Reset this setting')")
+        self.write('launcher/src/pages/saves.ts', "t('Restore a backup')")
+        self.check({'Reset this setting': '重置此设置', 'Restore a backup': '还原备份'}, [ai.CATALOG])
+
     def test_kerosene_preserves_overrides_retires_old_keys_and_merges(self):
         key = ai.text_key('Save %zu snapshots')
         en = (f'{key}=Save %zu snapshots\ntext.keep=Keep\ntext.manual=Manual\ntext.moved=Moved\n'
