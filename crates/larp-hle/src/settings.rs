@@ -1532,20 +1532,34 @@ mod tests {
             assert!(input(action, true));
             input(0, false);
         };
+        let check = |enabled: bool| {
+            assert_eq!(larp_gpu::rr::asked(), enabled);
+            let expected = if enabled { on } else { off };
+            assert_eq!(state().as_ref().unwrap().opts[0].running, expected);
+            assert_eq!(state().as_ref().unwrap().opts[0].wanted, expected);
+            let saved = std::fs::read_to_string(&path).unwrap();
+            let value = if enabled { "on" } else { "off" };
+            assert!(saved.contains(&format!("ray_reconstruction = {value}")));
+        };
         press(TOGGLE);
+        // Enter on a switch changes the live layer and persists in one press.
         press(CONFIRM);
-        press(RIGHT);
-        press(CONFIRM);
-        assert!(larp_gpu::rr::asked());
-        assert_eq!(state().as_ref().unwrap().opts[0].running, on);
-        assert!(std::fs::read_to_string(&path).unwrap().contains("ray_reconstruction = on"));
-
-        press(CONFIRM);
+        check(true);
+        let saved = std::fs::read(&path).unwrap();
+        press(LEFT);
+        check(true);
+        press(BACK);
+        check(true);
+        assert_eq!(std::fs::read(&path).unwrap(), saved);
         press(LEFT);
         press(CONFIRM);
-        assert!(!larp_gpu::rr::asked());
-        assert_eq!(state().as_ref().unwrap().opts[0].running, off);
-        assert!(std::fs::read_to_string(&path).unwrap().contains("ray_reconstruction = off"));
+        check(false);
+        press(RIGHT);
+        check(false);
+        press(CONFIRM);
+        check(true);
+        press(CONFIRM);
+        check(false);
 
         press(TOGGLE);
         *state() = None;
