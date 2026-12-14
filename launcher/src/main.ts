@@ -2049,6 +2049,16 @@ async function flushPendingWrites(): Promise<void> {
   if (lastSaveFailure && lastSaveFailure !== previousFailure) throw lastSaveFailure.error
 }
 
+function removeBinding(action: string, index: number): void {
+  const keys = bindingsState?.keys[action]
+  if (!keys || !Number.isInteger(index) || index < 0 || index >= keys.length) return
+  keys.splice(index, 1)
+  drawSettingsTabContent()
+  const next = el(`bind-${action}-add`) ?? el(`bind-${action}-0`)
+  next?.focus({ preventScroll: true })
+  void persistBindings(t('Keybind removed'))
+}
+
 function commitCapturedKey(token: string): void {
   if (!capturingBind || !bindingsState) return
   const { action, index } = capturingBind
@@ -2182,15 +2192,14 @@ function renderKeybindsTab(): string {
           const bound = b.keys[action.key] ?? []
           const single = boot.singleKeyActions.includes(action.key)
           const isCapturingHere = capturingBind?.action === action.key
+          const captureBox = isCapturingHere ? `<span class="kb-capture-box">
+            <span class="kb-capture-prompt" role="status">${tx('Press key / mouse…')}${capturingBind?.index != null ? ' ' + tx('Delete clears this binding.') : ''}</span>
+            <button type="button" class="btn sm ghost" data-kb-special="Esc">${tx('Bind Escape key')}</button>
+            <button type="button" class="btn sm ghost" data-kb-special="0x2E">${tx('Bind Delete key')}</button>
+            <button type="button" class="btn sm ghost" id="bind-${esc(action.key)}-${capturingBind?.index ?? 'add'}" data-kb-cancel="1">${tx('Cancel')}</button>
+          </span>` : ''
           const pillsHtml = bound
             .map((token, idx) => {
-              if (isCapturingHere && capturingBind?.index === idx) {
-                return `<span class="kb-capture-box">
-                  <span class="kb-capture-prompt" role="status">${tx('Press key / mouse…')}</span>
-                  <button type="button" class="btn sm ghost" data-kb-bind-esc="1" title="${tx('Bind Escape key')}">Esc</button>
-                  <button type="button" class="btn sm ghost" id="bind-${esc(action.key)}-${capturingBind?.index ?? 'add'}" data-kb-cancel="1">${tx('Cancel')}</button>
-                </span>`
-              }
               return `<span class="kb-pill">
                 <button type="button" class="kb-pill-key" id="bind-${esc(action.key)}-${idx}" data-kb-capture="${esc(action.key)}" data-kb-index="${idx}" title="${tx('Click to rebind ({0})', token)}">${esc(formatKeyLabel(token))}</button>
                 <button type="button" class="kb-pill-remove" data-kb-remove="${esc(action.key)}" data-kb-index="${idx}" aria-label="${tx('Remove {0} from {1}', token, t(action.label))}">${icons.close}</button>
@@ -2198,14 +2207,7 @@ function renderKeybindsTab(): string {
             })
             .join('')
 
-          const addCaptureHtml =
-            isCapturingHere && capturingBind?.index === null
-              ? `<span class="kb-capture-box">
-                  <span class="kb-capture-prompt" role="status">${tx('Press key / mouse…')}</span>
-                  <button type="button" class="btn sm ghost" data-kb-bind-esc="1" title="${tx('Bind Escape key')}">Esc</button>
-                  <button type="button" class="btn sm ghost" id="bind-${esc(action.key)}-${capturingBind?.index ?? 'add'}" data-kb-cancel="1">${tx('Cancel')}</button>
-                </span>`
-              : `<button type="button" class="kb-add-btn" id="bind-${esc(action.key)}-add" data-kb-capture="${esc(action.key)}">${bound.length ? t('+ Add') : t('+ Bind')}</button>`
+          const addCaptureHtml = `<button type="button" class="kb-add-btn" id="bind-${esc(action.key)}-add" data-kb-capture="${esc(action.key)}">${bound.length ? t('+ Add') : t('+ Bind')}</button>`
 
           return `
             <div class="setting-row">
@@ -2217,7 +2219,7 @@ function renderKeybindsTab(): string {
                 <p class="setting-desc">${tx(action.description)}</p>
               </div>
               <div class="setting-control-cell">
-                <div class="kb-pills" role="group" aria-label="${tx(action.label)}">${pillsHtml}${single && bound.length ? '' : addCaptureHtml}</div>
+                <div class="kb-pills" role="group" aria-label="${tx(action.label)}">${isCapturingHere ? captureBox : pillsHtml + (single && bound.length ? '' : addCaptureHtml)}</div>
                 ${single && bound.length > 1 ? `<strong role="alert">${tx('Keep only one key for this action.')}</strong>` : ''}
               </div>
             </div>`
@@ -4021,7 +4023,7 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       await refreshBindings(true)
       break
     case 'reset-tab':
-      await resetActiveSettingsTab()
+      await confirmTabReset()
       break
     case 'refresh-runtimes':
       await refreshRuntimes()
@@ -4271,27 +4273,8 @@ async function checkForUpdates(manual: boolean): Promise<void> {
   }
 }
 
-// Fetch only on request. Keep the selected tag local to this dialog, separate
-// from the latest-version banner and any in-flight startup update check.
-async function showPreviousVersions(): Promise<void> {
-  if (updateInstalling || modsBusy || setupBusy || document.querySelector('dialog.version-picker')) return
-  const dialog = document.createElement('dialog')
+function showActionDialog(dialog: HTMLDialogElement, triggerId: string) {
   dialog.className = 'version-picker'
-  dialog.setAttribute('aria-labelledby', 'version-title')
-  dialog.innerHTML = `
-    <h2 id="version-title">${tx('Previous versions')}</h2>
-    <p role="status">${tx('Loading versions…')}</p>
-    <div class="select-wrap" hidden>
-      <select class="select-native" aria-label="${tx('Choose a version')}"></select>
-      <span class="select-chevron">${icons.chevron}</span>
-    </div>
-    <div class="version-actions">
-      <button class="btn" type="button" autofocus>${tx('Cancel')}</button>
-      <button class="btn primary" type="button" hidden disabled>${tx('Roll back')}</button>
-    </div>`
-  const title = dialog.querySelector('h2')!
-  const status = dialog.querySelector('p')!
-  const picker = dialog.querySelector('select')!
   const [cancel, next] = dialog.querySelectorAll('button')
   dialog.onkeydown = event => {
     if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault()
@@ -4307,10 +4290,59 @@ async function showPreviousVersions(): Promise<void> {
   dialog.onclose = () => {
     dialog.remove()
     // The native dialog restores focus unless the launching row was redrawn.
-    if (!updateInstalling && document.activeElement === document.body) el('previous-versions')?.focus()
+    if (!updateInstalling && document.activeElement === document.body) el(triggerId)?.focus()
   }
   app.append(dialog)
   dialog.showModal()
+  return { cancel, next }
+}
+
+async function confirmTabReset(): Promise<void> {
+  const selection = settingsTab
+  const category = settingsTabs.find(item => item.id === selection)
+  if (!category || selection === 'game' || document.querySelector('dialog.version-picker')) return
+  const dialog = document.createElement('dialog')
+  dialog.setAttribute('aria-labelledby', 'reset-title')
+  dialog.setAttribute('aria-describedby', 'reset-description')
+  dialog.innerHTML = `
+    <h2 id="reset-title">${tx('Reset {0}', t(selection === 'keybinds' ? 'Keybinds' : category.label))}</h2>
+    <p id="reset-description">${tx('This will replace your changes on this tab with the defaults.')}</p>
+    <div class="version-actions">
+      <button class="btn" type="button" autofocus>${tx('Cancel')}</button>
+      <button class="btn primary" type="button">${tx('Reset')}</button>
+    </div>`
+  const { next } = showActionDialog(dialog, 'reset-tab-btn')
+  next.onclick = () => dialog.close('reset')
+  await new Promise<void>(resolve => dialog.addEventListener('close', () => resolve(), { once: true }))
+  if (dialog.returnValue !== 'reset' || updateInstalling || tab !== 'Settings' || settingsTab !== selection) return
+  await resetActiveSettingsTab()
+  // Resetting bindings temporarily disables the trigger while the file reloads.
+  if (document.activeElement === document.body && tab === 'Settings' && settingsTab === selection) {
+    el('reset-tab-btn')?.focus()
+  }
+}
+
+// Fetch only on request. Keep the selected tag local to this dialog, separate
+// from the latest-version banner and any in-flight startup update check.
+async function showPreviousVersions(): Promise<void> {
+  if (updateInstalling || modsBusy || setupBusy || document.querySelector('dialog.version-picker')) return
+  const dialog = document.createElement('dialog')
+  dialog.setAttribute('aria-labelledby', 'version-title')
+  dialog.innerHTML = `
+    <h2 id="version-title">${tx('Previous versions')}</h2>
+    <p role="status">${tx('Loading versions…')}</p>
+    <div class="select-wrap" hidden>
+      <select class="select-native" aria-label="${tx('Choose a version')}"></select>
+      <span class="select-chevron">${icons.chevron}</span>
+    </div>
+    <div class="version-actions">
+      <button class="btn" type="button" autofocus>${tx('Cancel')}</button>
+      <button class="btn primary" type="button" hidden disabled>${tx('Roll back')}</button>
+    </div>`
+  const title = dialog.querySelector('h2')!
+  const status = dialog.querySelector('p')!
+  const picker = dialog.querySelector('select')!
+  const { cancel, next } = showActionDialog(dialog, 'previous-versions')
   try {
     const versions = await invoke<UpdateInfo[]>('previous_releases')
     if (!dialog.open) return
@@ -4448,8 +4480,8 @@ function wireEvents(): void {
         capturingBind = null
         drawSettingsTabContent()
         return
-      } else if (button.dataset.kbBindEsc) {
-        commitCapturedKey('Esc')
+      } else if (button.dataset.kbSpecial) {
+        commitCapturedKey(button.dataset.kbSpecial)
         return
       } else if (button.dataset.kbCapture) {
         const action = button.dataset.kbCapture
@@ -4457,17 +4489,8 @@ function wireEvents(): void {
         capturingBind = { action, index: Number.isNaN(index as number) ? null : index }
         drawSettingsTabContent()
         return
-      } else if (button.dataset.kbRemove && button.dataset.kbIndex !== undefined && bindingsState) {
-        const action = button.dataset.kbRemove
-        const idx = Number.parseInt(button.dataset.kbIndex, 10)
-        const list = [...(bindingsState.keys[action] ?? [])]
-        if (idx >= 0 && idx < list.length) {
-          list.splice(idx, 1)
-          bindingsState.keys[action] = list
-          drawSettingsTabContent()
-          el(`bind-${action}-add`)?.focus({ preventScroll: true })
-          void persistBindings(t('Keybind removed'))
-        }
+      } else if (button.dataset.kbRemove && button.dataset.kbIndex !== undefined) {
+        removeBinding(button.dataset.kbRemove, Number.parseInt(button.dataset.kbIndex, 10))
         return
       } else if (button.dataset.kbSprint && bindingsState) {
         bindingsState.sprintMode = button.dataset.kbSprint as SprintMode
@@ -4701,9 +4724,12 @@ function wireEvents(): void {
         event.stopPropagation()
         // Holding Enter to open capture must not immediately bind Enter.
         if (event.repeat) return
-        if (event.key === 'Escape') {
+        const clear = event.key === 'Delete' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey
+        if (event.key === 'Escape' || clear) {
+          const { action, index } = capturingBind
           capturingBind = null
-          drawSettingsTabContent()
+          if (clear && index !== null) removeBinding(action, index)
+          else drawSettingsTabContent()
           return
         }
         const token = domKeyToToken(event)
@@ -4771,7 +4797,7 @@ function wireEvents(): void {
       capturedButton = null
       if (!capturingBind) return
       const target = event.target as HTMLElement | null
-      if (target?.closest('[data-kb-cancel], [data-kb-bind-esc], #notice button')) return
+      if (target?.closest('[data-kb-cancel], [data-kb-special], #notice button')) return
       event.preventDefault()
       event.stopPropagation()
       const token = mouseButtonToToken(event.button)

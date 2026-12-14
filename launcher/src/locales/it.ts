@@ -1,4 +1,7 @@
 export default {
+  "This will replace your changes on this tab with the defaults.": "Le modifiche in questa scheda verranno sostituite con i valori predefiniti.",
+  "Delete clears this binding.": "Premi Delete per rimuovere questa assegnazione.",
+  "Bind Delete key": "Assegna il tasto Delete",
   "Automatic controller layout": "Layout automatico del controller",
   "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "Adatta i comandi da tastiera a piedi al layout del controller nel gioco. Disattiva per usare direttamente le tue assegnazioni.",
   "Bindings changed on disk. Your edit was not saved. Reload and try again.": "Le assegnazioni dei tasti sono cambiate sul disco. La modifica non è stata salvata. Ricarica le assegnazioni e riprova.",

@@ -130,7 +130,7 @@ test('keyboard navigation moves focus without committing values or hijacking edi
   const { default: ts } = await import('typescript')
   const source = ts.createSourceFile('main.ts', readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8'), ts.ScriptTarget.Latest)
   const functions = source.statements.filter(fn => ts.isFunctionDeclaration(fn) &&
-    ['wireEvents', 'movePanelFocus'].includes(fn.name.text))
+    ['wireEvents', 'movePanelFocus', 'removeBinding'].includes(fn.name.text))
   const events = {}, clicks = [], captures = []
   let focused
   class Control {
@@ -163,6 +163,8 @@ test('keyboard navigation moves focus without committing values or hijacking edi
     tab: 'Settings', settingsTab: 'graphics', paletteOpen: false, updateInstalling: false,
     capturingBind: null, capturedButton: null, drawSettingsTabContent() {},
     domKeyToToken: event => event.key, commitCapturedKey: key => captures.push(key),
+    bindingsState: { keys: { A: ['Shift', 'Enter'] } }, t: String, saves: [],
+    persistBindings() { state.saves.push([...state.bindingsState.keys.A]) },
   }
   runInNewContext(ts.transpileModule(functions.map(fn => fn.getText(source)).join('\n'), {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
@@ -196,6 +198,15 @@ test('keyboard navigation moves focus without committing values or hijacking edi
   press('Escape')
   assert.equal(state.capturingBind, null)
   assert.equal(focused, second)
+  state.capturingBind = { action: 'A', index: null }
+  press('Delete')
+  assert.equal(state.capturingBind, null)
+  assert.deepEqual(state.saves, [])
+  state.capturingBind = { action: 'A', index: 0 }
+  press('Delete')
+  assert.equal(state.capturingBind, null)
+  assert.deepEqual(state.saves, [['Enter']])
+  assert.deepEqual(captures, ['ArrowUp'])
   press('Escape')
   assert.equal(focused, category)
   press('Escape')

@@ -1,4 +1,7 @@
 export default {
+  "This will replace your changes on this tab with the defaults.": "ستُستبدل التغييرات في علامة التبويب هذه بالقيم الافتراضية.",
+  "Delete clears this binding.": "اضغط على Delete لإزالة هذا التعيين.",
+  "Bind Delete key": "تعيين مفتاح Delete",
   "Automatic controller layout": "تخطيط وحدة التحكم التلقائي",
   "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "يطابق مفاتيح التحكم أثناء السير مع تخطيط وحدة التحكم في اللعبة. عطّل هذا الخيار لاستخدام تعيينات الأزرار مباشرةً.",
   "Bindings changed on disk. Your edit was not saved. Reload and try again.": "تغيّرت تعيينات الأزرار على القرص. لم يُحفظ تعديلك. أعد تحميل التعيينات وحاول مجددًا.",

@@ -1423,11 +1423,25 @@ html[dir="rtl"] .select-native[data-option="resolution"]:has(option:checked:not(
 }
 
 .kb-capture-box {
+  max-width: 100%;
+  justify-content: flex-end;
   flex-wrap: wrap;
   border-radius: var(--r-in);
 }
 
+.kb-capture-box .btn {
+  max-width: 100%;
+  min-height: 32px;
+  height: auto;
+  padding-inline: 8px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .kb-capture-prompt {
+  flex-basis: 100%;
+  font-family: var(--font-sans);
+  overflow-wrap: anywhere;
   white-space: normal;
   font-size: var(--ui-detail);
 }

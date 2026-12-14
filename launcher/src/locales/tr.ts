@@ -1,4 +1,7 @@
 export default {
+  "This will replace your changes on this tab with the defaults.": "Bu sekmedeki değişiklikler varsayılan değerlere döndürülecek.",
+  "Delete clears this binding.": "Delete bu atamayı kaldırır.",
+  "Bind Delete key": "Delete tuşunu ata",
   "Automatic controller layout": "Otomatik kontrolcü düzeni",
   "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "Yaya klavye kontrollerini oyundaki kontrolcü düzenine uyarlar. Kendi tuş atamalarınızı doğrudan kullanmak için kapatın.",
   "Bindings changed on disk. Your edit was not saved. Reload and try again.": "Diskteki tuş atamaları değişti. Düzenlemeniz kaydedilmedi. Atamaları yeniden yükleyip tekrar deneyin.",

@@ -8,7 +8,7 @@ import ts from 'typescript'
 // Run the actual event handlers without booting Tauri, making network calls,
 // opening native dialogs, or starting a process. Replace only their host APIs.
 const src = ts.createSourceFile('main.ts', readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8'), ts.ScriptTarget.Latest)
-const names = ['showPreviousVersions', 'installUpdate', 'isBusyProcess', 'checkForUpdates', 'updateLocksClose',
+const names = ['showActionDialog', 'confirmTabReset', 'showPreviousVersions', 'installUpdate', 'isBusyProcess', 'checkForUpdates', 'updateLocksClose',
   'setUpdateEditingLocked', 'pickPath', 'changePath', 'savePath', 'flushPendingWrites', 'saveConfig', 'reportSaveFailure']
 const handlers = src.statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text))
 assert.equal(handlers.length, names.length)
@@ -61,7 +61,13 @@ function fixture() {
         return {
           cancel, next, picker: fields.select, title: fields.h2, status: fields.p,
           setAttribute() {}, querySelector: key => fields[key], querySelectorAll: () => [cancel, next],
-          showModal() { this.open = true }, close() { this.open = false; this.onclose() },
+          showModal() {
+            this.open = true
+            next.hidden = next.disabled = this.innerHTML.includes('hidden disabled')
+            cancel.focus()
+          },
+          addEventListener(type, fn) { if (type === 'close') this.closed = fn },
+          close(value) { this.returnValue = value; this.open = false; this.onclose(); this.closed?.() },
           remove() { state.dialog = null },
         }
       },
@@ -295,4 +301,30 @@ test('dialog arrows move focus between enabled actions without approving or taki
   dialog.cancel.click()
   assert.equal(s.focus, opener)
   assert.equal(s.requests.length, 1)
+})
+
+test('reset starts on cancel and needs explicit approval for the same tab', async () => {
+  const s = fixture()
+  const resets = []
+  Object.assign(s, {
+    tab: 'Settings', settingsTab: 'graphics', settingsTabs: [{ id: 'graphics', label: 'Graphics' }],
+    resetActiveSettingsTab() { resets.push(s.settingsTab) },
+  })
+  let pending = s.confirmTabReset()
+  assert.equal(s.focus, s.dialog.cancel)
+  s.dialog.close() // native Escape
+  await pending
+  pending = s.confirmTabReset()
+  s.dialog.cancel.click()
+  await pending
+  pending = s.confirmTabReset()
+  s.settingsTab = 'advanced'
+  s.dialog.next.click()
+  await pending
+  assert.deepEqual(resets, [])
+  s.settingsTab = 'graphics'
+  pending = s.confirmTabReset()
+  s.dialog.next.click()
+  await pending
+  assert.deepEqual(resets, ['graphics'])
 })

@@ -1,5 +1,8 @@
 // Simplified Chinese launcher translations — originally contributed by @megumiss (PR #137).
 export default {
+  "This will replace your changes on this tab with the defaults.": "本页的自定义设置将恢复为默认值。",
+  "Delete clears this binding.": "按 Delete 清除当前绑定。",
+  "Bind Delete key": "绑定 Delete 键",
   "NVIDIA DLSS Ray Reconstruction 310.9.16": "NVIDIA DLSS 光线重建 310.9.16",
   "DLSS INT8 Accelerator 0.4.3-bugfix2": "DLSS INT8 加速器 0.4.3-bugfix2",
   "Universal MFG-Unlocker 1.7.3": "通用版 MFG-Unlocker 1.7.3",

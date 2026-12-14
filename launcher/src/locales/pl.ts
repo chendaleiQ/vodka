@@ -1,4 +1,7 @@
 export default {
+  "This will replace your changes on this tab with the defaults.": "Zmiany na tej karcie zostaną zastąpione ustawieniami domyślnymi.",
+  "Delete clears this binding.": "Delete usuwa to przypisanie.",
+  "Bind Delete key": "Przypisz klawisz Delete",
   "Automatic controller layout": "Automatyczny układ kontrolera",
   "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "Dopasowuje sterowanie klawiaturą podczas chodzenia do układu kontrolera w grze. Wyłącz, aby używać przypisanych klawiszy bez zmian.",
   "Bindings changed on disk. Your edit was not saved. Reload and try again.": "Przypisania klawiszy na dysku uległy zmianie. Nie zapisano Twojej zmiany. Wczytaj przypisania ponownie i spróbuj jeszcze raz.",

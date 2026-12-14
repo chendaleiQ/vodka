@@ -1,5 +1,8 @@
 // English keys are also the fallback strings used by the launcher.
 export default {
+  "This will replace your changes on this tab with the defaults.": "Все изменения на этой вкладке будут сброшены до значений по умолчанию.",
+  "Delete clears this binding.": "Нажмите Delete, чтобы удалить назначение.",
+  "Bind Delete key": "Назначить клавишу Delete",
   "Automatic controller layout": "Автоматическая раскладка геймпада",
   "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "Подстраивает клавиши при передвижении пешком под раскладку геймпада в игре. Отключите, чтобы использовать свои назначения напрямую.",
   "Bindings changed on disk. Your edit was not saved. Reload and try again.": "Назначения клавиш на диске изменились. Ваша правка не сохранена. Загрузите назначения заново и повторите попытку.",
