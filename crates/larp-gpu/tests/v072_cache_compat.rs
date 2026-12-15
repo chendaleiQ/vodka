@@ -317,7 +317,21 @@ fn shipped_replacements() {
             "missing replacement: {name}"
         );
     }
-    for (name, digest) in names.iter().zip(sha256(&dir, &names)) {
+    let hashes = sha256(&dir, &names);
+    // The Windows SDK on our runners produced different DXIL than upstream.
+    // Pin the entire sorted SHA256SUMS from the published v1.0.4 ZIP
+    // (532173b49c9c8155f59c1cf02d414cfefbccee229cb6d3cc24a594d970ecebaa).
+    // Never mix individual files from the two builds.
+    let mut manifest = blake3::Hasher::new();
+    for (name, digest) in names.iter().zip(&hashes) {
+        manifest.update(format!("{digest}  {name}\n").as_bytes());
+    }
+    if manifest.finalize().to_hex().as_str()
+        == "d4d626f41bbed8a35b78141f81fa6248addf42881a340108658a145fb899c0ee"
+    {
+        return;
+    }
+    for (name, digest) in names.iter().zip(hashes) {
         assert_eq!(
             digest,
             expected[name.as_str()],

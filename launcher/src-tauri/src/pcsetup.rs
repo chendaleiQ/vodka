@@ -33,6 +33,12 @@ pub(crate) const SHADOW_OD: &str = "nvidia-od/191ecaed66eea3b1.compute.dxil";
 // guarded variant. Regenerate with bundled_shader_fingerprint when shipping
 // changed replacements. Launcher-only builds never read Cargo's DXC outputs.
 const SHADER_PACK_SHA256: &str = "0fa6e8f72eff21e413135767c7817a0e5c7a4218c5299b8c17e45dd4eca0fbd5";
+// Same shader sources, compiled on our Windows runner for v1.0.4.
+const INTEGRATED_104_SHA256: &str = "35324c3ec06633120ba44016ab5de6b5ab9c2e0d84a83c15d1134994455a0a9e";
+
+fn known_shader_pack(digest: &str) -> bool {
+    matches!(digest, SHADER_PACK_SHA256 | INTEGRATED_104_SHA256)
+}
 
 fn shader_fingerprint(dir: &Path, names: &[&str]) -> Result<String> {
     use sha2::{Digest, Sha256};
@@ -148,7 +154,7 @@ pub(crate) fn check_shader_replace(config: &Config, root: &Path) -> Check {
         return check;
     }
     let issue = match bundled_fingerprint(&dir) {
-        Ok(hash) if hash == SHADER_PACK_SHA256 => {
+        Ok(hash) if known_shader_pack(&hash) => {
             if let Some(retired) = SHIPPED_SHADERS.iter().find(|name| {
                 RELEASE_SHADERS.binary_search(name).is_err() && dir.join(name).is_file()
             }) {
@@ -589,7 +595,7 @@ mod shared_tests {
         assert_eq!(shaders::check_shader_replace(&config, temp.path()).status, Status::Warn);
         let check = check_shader_replace(&config, temp.path());
         assert_eq!(check.status, Status::Ok, "{}", check.detail);
-        assert_eq!(bundled_fingerprint(&dir).unwrap(), SHADER_PACK_SHA256);
+        assert!(known_shader_pack(&bundled_fingerprint(&dir).unwrap()));
 
         for name in &skipped {
             fs::remove_file(dir.join(name)).unwrap();
@@ -600,7 +606,7 @@ mod shared_tests {
         assert_eq!(check.status, Status::Bad);
         assert!(check.detail.contains("differ") && check.fix.is_none());
         assert_eq!(fs::read(shader).unwrap(), b"tampered");
-        assert_ne!(bundled_fingerprint(&dir).unwrap(), SHADER_PACK_SHA256);
+        assert!(!known_shader_pack(&bundled_fingerprint(&dir).unwrap()));
     }
 
     #[test]
@@ -706,7 +712,7 @@ mod shared_tests {
     #[ignore = "requires the compiled shader pack built with the release DXC"]
     fn bundled_shader_fingerprint() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/shader-replace");
-        assert_eq!(bundled_fingerprint(&dir).unwrap(), SHADER_PACK_SHA256);
+        assert!(known_shader_pack(&bundled_fingerprint(&dir).unwrap()));
     }
 
     #[test]

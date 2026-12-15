@@ -159,7 +159,7 @@ jobs:
           ./integration/check-install.ps1
           $env:VODKA_TEST_RELEASE_ZIP = (Resolve-Path 'dist/integrated/vodka-win64.zip').Path
           $env:CARGO_TARGET_DIR = "$PWD/target/launcher"
-          cargo test --release --locked --manifest-path launcher/src-tauri/Cargo.toml verify_downloaded_history_fixture -- --ignored
+          cargo test --release --locked --manifest-path launcher/src-tauri/Cargo.toml -- --ignored verify_downloaded_history_fixture legacy_updater_repairs_the_release_pack_but_cannot_mask_damaged_dxil bundled_shader_fingerprint
           if ($LASTEXITCODE) { throw 'Update transaction failed' }
           if (!(Select-String 'fn verify_downloaded_history_fixture\(' launcher/src-tauri/src/updater/install.rs)) { throw 'Missing upgrade fixture' }
       - uses: actions/upload-artifact@v4
