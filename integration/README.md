@@ -60,3 +60,13 @@ python -B integration/package.py $src "$dir/larp.zip"
 ## 许可与来源
 
 本分叉保留 [VODKA 的 GPL-3.0-or-later](../LICENSE)，对应源码位于每次发布的 Git 标签。基于 MIT 的 Kerosene 的修改源码和构建脚本附在 Kerosene-source.zip，原始项目由 ACDevkit 维护。ViceHook 取自该版本的 larp 包。安装目录下的 licenses 文件夹包含 Kerosene、ViceHook、Archivo 和 Noto Sans SC 的许可和第三方说明。感谢 KLVS and Z-ROX 的研究成果，完整署名见 THIRD-PARTY.txt。项目与游戏发行商无隶属关系。
+
+### 构建缓存及腾讯云分发
+
+Windows 分开执行测试、核心和 Kerosene 构建。启动器内嵌核心的着色器，等核心和插件传输校验通过后打包。三个 Rust 缓存仅用于依赖，首次构建或工具链变更可能需要重新编译。版本脚本会在上游清单和锁文件上补齐签名验证的两个直接依赖，其余手动修改仍触发保护。
+
+发布成功后，GitHub 的 `vodka-mirror` 环境只允许 main 使用。镜像任务对正式 Release 的版本、大小和 GitHub 文件摘要签名，通过限定命令的 SSH 账号发送。服务器验证 Ed25519 签名，流式接收所缺文件并比对 SHA-256，完成后原子替换 [版本清单](https://codex-reset.opentunnel.asia/vodka-updates/index.json)。保留最近 10 版 ZIP、安装包和校验文件。清单列出 GitHub 最近 100 条发布中的稳定整合版，更早的镜像文件缺失时客户端按签名哈希从 GitHub 下载。清单不可用时回退至原 GitHub 更新流程。
+
+部署时将 [接收脚本](mirror/receive.py) 放在源站的 `/usr/local/lib/vodka-receive.py`，仅 root 能修改，依赖 Python 3.11+ 和 cryptography。专用账号 `vodka-publish` 仅可写入 `/srv/vodka-updates`，使用 root 管理的 authorized_keys 和 `restrict,command="/usr/bin/timeout 1200 /usr/bin/python3 -I /usr/local/lib/vodka-receive.py"`。在对应 TLS 虚拟主机包含 [Nginx 片段](mirror/nginx.conf)。环境密钥为 MIRROR_HOST、MIRROR_KNOWN_HOSTS（别名 vodka-origin）、MIRROR_SSH_KEY 和 MIRROR_SIGNING_KEY（Ed25519 PEM）。密钥不进入安装包和构建任务。变更签名公钥须同步接收端与启动器并安排旧客户端过渡。
+
+上传中断可重跑失败任务。已有正式版时，后续检查若发现镜像缺失或落后，会补传而不重复编译。手动运行工作流并保留两个选项关闭也会执行这项检查。

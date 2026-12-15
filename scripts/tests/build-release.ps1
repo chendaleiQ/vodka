@@ -118,6 +118,20 @@ try {
         else { $env:MAKENSIS = $oldNsis }
     }
 
+    # Split stages must fail before invoking any compiler on invalid inputs.
+    foreach ($bad in @(
+        @{ BuildStage = 'Runtime' },
+        @{ BuildStage = 'Launcher'; SkipBuild = $true; BuildId = 'aaaaaaaaaaaa-20260101000000' },
+        @{ BuildStage = 'Launcher'; BuildId = 'aaaaaaaaaaaa-20260101000001' }
+    )) {
+        try {
+            & $packager -TargetDir $target -SkipInstaller @bad
+            throw 'Accepted an invalid split build.'
+        } catch {
+            if ($_.Exception.Message -notmatch 'A split build requires|vodka.exe has build ID') { throw }
+        }
+    }
+
     $handle = [IO.File]::Open($setup, 'Open', 'Read', 'None')
     try { Assert-PackageFailure 'VODKA-Setup\.exe' } finally { $handle.Dispose() }
     if ([IO.File]::ReadAllText($zip) -ne 'old zip') { throw 'Published zip with locked installer.' }

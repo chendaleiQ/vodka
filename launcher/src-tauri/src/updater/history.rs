@@ -4,7 +4,7 @@ use serde::de::DeserializeOwned;
 
 // 1.x is the integrated distribution. Tags imported from either upstream
 // must never become upgrade or rollback candidates.
-fn stable(tag: &str) -> Option<SemVer> {
+pub(super) fn stable(tag: &str) -> Option<SemVer> {
     let version = parse_semver(tag)?;
     (version.major == 1
         && u16::try_from(version.minor).is_ok()
@@ -24,7 +24,7 @@ fn rollback_version(tag: &str, current: &SemVer) -> Result<SemVer> {
 
 pub(super) fn response_text(response: reqwest::blocking::Response, limit: u64) -> Result<String> {
     ensure!(
-        allowed_update_url(response.url().as_str()),
+        allowed_github_url(response.url().as_str()),
         "Unexpected release host"
     );
     let mut text = String::new();
@@ -108,17 +108,37 @@ fn info(release: GitHubRelease, requested: Option<&str>) -> Result<UpdateInfo> {
         asset_size: Some(zip.size),
         checksums_url: Some(sums.browser_download_url.clone()),
         source: "GitHub".to_owned(),
+        signed_sha256: None,
     })
 }
 
+fn resolve(
+    index: Result<Vec<UpdateInfo>>,
+    requested: Option<&str>,
+    github: impl FnOnce() -> Result<UpdateInfo>,
+) -> Result<UpdateInfo> {
+    let selected = index.ok().and_then(|releases| match requested {
+        Some(tag) => releases
+            .into_iter()
+            .find(|info| Some(info.latest_version.as_str()) == tag.strip_prefix('v')),
+        None => releases
+            .into_iter()
+            .next()
+            .filter(|info| !is_newer(&info.latest_version, CURRENT_VERSION)),
+    });
+    selected.map_or_else(github, Ok)
+}
+
 pub(super) fn latest() -> Result<UpdateInfo> {
-    info(fetch("/latest")?, None)
+    resolve(mirror::fetch(), None, || info(fetch("/latest")?, None))
 }
 
 pub(super) fn rollback(tag: &str) -> Result<UpdateInfo> {
     let current = parse_semver(CURRENT_VERSION).context("Invalid launcher version")?;
     rollback_version(tag, &current)?;
-    info(fetch(&format!("/tags/{tag}"))?, Some(tag))
+    resolve(mirror::fetch(), Some(tag), || {
+        info(fetch(&format!("/tags/{tag}"))?, Some(tag))
+    })
 }
 
 fn eligible(current: &SemVer, releases: Vec<GitHubRelease>) -> Vec<UpdateInfo> {
@@ -135,6 +155,12 @@ fn eligible(current: &SemVer, releases: Vec<GitHubRelease>) -> Vec<UpdateInfo> {
 
 pub fn previous_releases() -> Result<Vec<UpdateInfo>> {
     let current = parse_semver(CURRENT_VERSION).context("Invalid launcher version")?;
+    if let Ok(releases) = mirror::fetch() {
+        return Ok(releases
+            .into_iter()
+            .filter(|info| is_newer(&info.latest_version, CURRENT_VERSION))
+            .collect());
+    }
     Ok(eligible(&current, fetch("?per_page=100")?))
 }
 
@@ -219,6 +245,32 @@ mod tests {
                 })
                 .into(),
         }
+    }
+
+    #[test]
+    fn lookup_prefers_the_index_and_falls_back_on_errors_or_missing_tags() {
+        let index = vec![
+            info(fixture("v1.65535.1"), None).unwrap(),
+            info(fixture("v1.0.0"), None).unwrap(),
+        ];
+        let unexpected = || panic!("unexpected GitHub request");
+        let latest = resolve(Ok(index.clone()), None, unexpected).unwrap();
+        assert_eq!(latest.latest_version, "1.65535.1");
+        let old = resolve(Ok(index.clone()), Some("v1.0.0"), unexpected).unwrap();
+        assert_eq!(old.latest_version, "1.0.0");
+        let github = || info(fixture("v1.0.1"), None);
+        assert_eq!(
+            resolve(Ok(index), Some("v1.0.1"), github)
+                .unwrap()
+                .latest_version,
+            "1.0.1"
+        );
+        assert_eq!(
+            resolve(Err(anyhow!("offline")), None, github)
+                .unwrap()
+                .latest_version,
+            "1.0.1"
+        );
     }
 
     #[test]

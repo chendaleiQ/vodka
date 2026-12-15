@@ -2006,9 +2006,11 @@ name = "larp-launcher"
 version = "1.0.5"
 dependencies = [
  "anyhow",
+ "hex",
  "quick-xml",
  "regex",
  "reqwest 0.12.28",
+ "ring",
  "rustix",
  "same-file",
  "serde",

@@ -48,7 +48,10 @@ class ReleaseMergeTests(unittest.TestCase):
             if path.suffix == '.json':
                 path.write_text('{"version": "' + version + '"}\n')
             else:
-                path.write_text('name = "larp-launcher"\nversion = "' + version + '"\n')
+                dependencies = ('[dependencies]\nanyhow = "1"\nreqwest = "0.12"\nsame-file = "1"\n'
+                                if path.suffix == '.toml' else
+                                'dependencies = [\n "anyhow",\n "reqwest 0.12.28",\n "rustix",\n]\n')
+                path.write_text('name = "larp-launcher"\nversion = "' + version + '"\n' + dependencies)
         Path('CHANGELOG.md').write_text('# Changelog\n\n' + version + '\n')
 
     def commit_all(self, message):
@@ -93,6 +96,24 @@ class ReleaseMergeTests(unittest.TestCase):
         self.assertIn('0.1.1', Path('CHANGELOG.md').read_text())
         self.assertEqual(sync.prepare(), pin)
         self.assertFalse(sync.git('status', '--porcelain'))
+
+    def test_forced_bump_preserves_updater_dependencies(self):
+        with patch.object(sync, 'latest', side_effect=[self.old['vodka'], self.old['kerosene']]):
+            sync.prepare(force=True)
+        manifest = Path('launcher/src-tauri/Cargo.toml').read_text()
+        lock = Path('launcher/src-tauri/Cargo.lock').read_text()
+        self.assertIn('version = "1.0.8"', manifest)
+        self.assertIn('version = "1.0.8"', lock)
+        self.assertIn('anyhow = "1"\nhex = "0.4"\nreqwest = "0.12"\nring = "0.17"\nsame-file = "1"', manifest)
+        self.assertIn(' "anyhow",\n "hex",\n "reqwest 0.12.28",\n "ring",\n "rustix",', lock)
+
+    def test_manual_dependency_edit_is_still_protected(self):
+        path = Path('launcher/src-tauri/Cargo.toml')
+        path.write_text(path.read_text().replace('ring = "0.17"', 'ring = "0.18"'))
+        self.commit_all('手动修改依赖')
+        with self.assertRaisesRegex(ValueError, 'Manual version conflict in launcher/src-tauri/Cargo.toml'):
+            sync.stamp(self.old, self.old)
+        self.assertIn('ring = "0.18"', path.read_text())
 
     def test_logic_conflict_leaves_release_and_lock_intact(self):
         self.release(unsafe=True)

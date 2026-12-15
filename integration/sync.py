@@ -58,6 +58,30 @@ def latest(repo):
     return pin
 
 
+def updater_dependencies(name, text):
+    # Both crates are already locked transitively. Add only the launcher's direct
+    # dependencies, preserving upstream formatting and all other package entries.
+    manifest = name.endswith('Cargo.toml')
+    header = (r'^\[dependencies\]$' if manifest else
+              r'^name = "larp-launcher"\nversion = "[^"]+"\ndependencies = \[$')
+    row = r'[\w-]+ = .+' if manifest else r' "[^"]+",'
+    end = r'(?=\n+\[|\n*\Z)' if manifest else r'\n\]$'
+    block = re.search(header + rf'((?:\n{row})+)' + end, text, re.M)
+    if not block:
+        raise ValueError(f'Unexpected launcher dependencies in {name}')
+    lines = block[1].splitlines()[1:]
+    for crate, version in [('hex', '0.4'), ('ring', '0.17')]:
+        entry = f'{crate} = "{version}"' if manifest else f' "{crate}",'
+        keys = [line.split()[0].strip('",') for line in lines]
+        if crate in keys:
+            if entry not in lines:
+                raise ValueError(f'Unexpected {crate} dependency in {name}')
+            continue
+        index = next((i for i, key in enumerate(keys) if key > crate), len(keys))
+        lines.insert(index, entry)
+    return text[:block.start(1)] + '\n' + '\n'.join(lines) + text[block.end(1):]
+
+
 def stamped(name, text, pin):
     version = pin['version']
     if name == 'CHANGELOG.md':
@@ -71,12 +95,14 @@ def stamped(name, text, pin):
     out, count = re.subn(VERSIONS[name] + before + '"', rf'\g<1>{version}"', text)
     if count != 1:
         raise ValueError(f'Expected one upstream version in {name}, found {count}')
+    if name.endswith(('Cargo.toml', 'Cargo.lock')):
+        return updater_dependencies(name, out)
     return out
 
 
 def stamp(pin, previous=None):
     # Only replace files that consist of upstream content plus our version
-    # stamp. A local dependency edit must never be lost in a routine merge.
+    # and updater dependencies. A local dependency edit must never be lost in a routine merge.
     for name in [*VERSIONS, 'CHANGELOG.md']:
         if previous:
             raw = git('show', previous['vodka']['commit'] + ':' + name)

@@ -1,0 +1,116 @@
+"""Sign stable GitHub Releases and push missing assets over a pinned SSH connection."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+REPO = 'chendaleiQ/vodka'
+ASSETS = {'vodka-win64.zip': ('size', 'sha256'), 'VODKA-Setup.exe': ('setup_size', 'setup_sha256'),
+          'SHA256SUMS.txt': (None, 'sums_sha256')}
+TAG = re.compile(r'v1\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})')
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def manifest(releases):
+    records, assets = {}, {}
+    for release in releases:
+        tag = release['tag_name']
+        match = TAG.fullmatch(tag)
+        if not match or release['draft'] or release['prerelease']:
+            continue
+        version = tuple(map(int, match.groups()))
+        require(max(version) <= 65535 and version not in records, 'Invalid release ' + tag)
+        row = dict(tag=tag, name=release['name'] or tag, notes=release['body'] or '')
+        for name, (size, digest) in ASSETS.items():
+            asset, = [a for a in release['assets'] if a['name'] == name]
+            url = f'https://github.com/{REPO}/releases/download/{tag}/{name}'
+            require(asset['browser_download_url'] == url and asset['state'] == 'uploaded',
+                    'Invalid asset URL or state for ' + name)
+            require(0 < asset['size'] <= (256 << 20 if size else 65536), 'Invalid asset size')
+            require(re.fullmatch('sha256:[0-9a-f]{64}', asset['digest'] or ''), 'Missing GitHub SHA-256')
+            row[digest] = asset['digest'][7:]
+            if size:
+                row[size] = asset['size']
+            assets[f'{tag}/{name}'] = (asset['size'], row[digest])
+        records[version] = row
+    require(0 < len(records) <= 100, 'No stable releases or too many releases')
+    rows = [records[key] for key in sorted(records, reverse=True)]
+    return dict(schema=1, releases=rows), assets
+
+
+def sign(doc, key):
+    payload = json.dumps(doc, separators=(',', ':'), ensure_ascii=False)
+    # Ed25519 needs a seekable input with a known length.
+    with tempfile.NamedTemporaryFile() as f:
+        f.write(payload.encode())
+        f.seek(0)
+        sig = subprocess.check_output(['openssl', 'pkeyutl', '-sign', '-rawin', '-inkey', key, '-in', f.name])
+    require(len(sig) == 64, 'Expected an Ed25519 signature')
+    line = json.dumps(dict(payload=payload, signature=sig.hex()), ensure_ascii=False).encode() + b'\n'
+    require(len(line) <= 2 << 20, 'Index too large')
+    return line
+
+
+def upload(process, index, assets, directory):
+    process.stdin.write(index)
+    process.stdin.flush()
+    pending = assets.copy()
+    while True:
+        request = process.stdout.readline(256).decode('ascii').strip()
+        if request == 'OK':
+            return
+        require(request in pending, 'Invalid or interrupted upload request')
+        size, expected = pending.pop(request)
+        tag, name = request.split('/')
+        path = directory / tag / name
+        if not path.is_file():
+            path.parent.mkdir(exist_ok=True, parents=True)
+            subprocess.run(['gh', 'release', 'download', tag, '-R', REPO, '-p', name,
+                            '-D', str(path.parent)], check=True)
+        require(path.stat().st_size == size, 'Unexpected size for ' + request)
+        data = path.read_bytes()
+        require(hashlib.sha256(data).hexdigest() == expected, 'Digest mismatch for ' + request)
+        print('Uploading', request, flush=True)
+        process.stdin.write(f'{size}\n'.encode())
+        process.stdin.write(data)
+        process.stdin.flush()
+        del data
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--credentials', type=Path, required=True)
+    parser.add_argument('--directory', type=Path, required=True)
+    args = parser.parse_args()
+    keys = args.credentials
+    releases = json.loads(subprocess.check_output(['gh', 'api', f'repos/{REPO}/releases?per_page=100']))
+    doc, assets = manifest(releases)
+    head = doc['releases'][0]['tag']
+    require(head == 'v' + json.loads(Path('integration/upstreams.json').read_bytes())['version'],
+            'GitHub latest stable version differs from the verified integration')
+    index = sign(doc, keys / 'sign.pem')
+    args.directory.mkdir(parents=True, exist_ok=True)
+    (args.directory / 'index.json').write_bytes(index)
+    host = os.environ['MIRROR_HOST']
+    require(re.fullmatch(r'[a-zA-Z0-9.\-]+', host), 'Invalid host')
+    cmd = ['ssh', '-T', '-F', '/dev/null', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
+           '-o', 'IdentitiesOnly=yes', '-o', 'ConnectTimeout=12', '-o', 'ServerAliveInterval=15',
+           '-o', 'HostKeyAlias=vodka-origin', '-o', f'UserKnownHostsFile={keys}/known_hosts',
+           '-i', str(keys / 'upload'), 'vodka-publish@' + host]
+    with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
+        upload(process, index, assets, args.directory)
+        process.stdin.close()
+        require(process.wait(timeout=20) == 0, 'Origin rejected publication')
+    print('Published', head, 'with', len(doc['releases']), 'releases')
+
+
+if __name__ == '__main__':
+    main()

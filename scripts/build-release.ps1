@@ -14,6 +14,10 @@ The launcher is built into <TargetDir>\launcher.
 .PARAMETER SkipBuild
 Packages existing builds. Both must carry a build ID of the current commit, from the same run
 of this script.
+.PARAMETER BuildStage
+All (default) runs the full build. CI can run Runtime first, then transfer the verified
+runtime and shaders to Launcher for embedding and packaging. Both need the same explicit
+BuildId and -SkipInstaller. Neither partial stage accepts -SkipBuild or -WithLinux.
 .PARAMETER SkipInstaller
 Builds only portable packages and removes any previous installer from dist.
 .PARAMETER WithLinux
@@ -41,7 +45,9 @@ param(
     [string]$LinuxLauncherSha256,
     [string]$BuildId,
     [switch]$AllowDirty,
-    [switch]$Help
+    [switch]$Help,
+    [ValidateSet('All', 'Runtime', 'Launcher')]
+    [string]$BuildStage = 'All'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -188,6 +194,10 @@ if ($version -notmatch '^\d+\.\d+\.\d+$' -or $mismatches.Count) {
     throw "Versions disagree: $(($versions.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ', ')."
 }
 
+if ($BuildStage -ne 'All' -and ($SkipBuild -or $WithLinux -or -not $SkipInstaller -or -not $BuildId)) {
+    throw 'A split build requires -BuildId and -SkipInstaller, without -SkipBuild or -WithLinux.'
+}
+
 # Resolve the installer tool before the long build: a missing NSIS should fail now,
 # not after the fat-LTO link and shader pass (the pnpm check below does the same).
 $makensis = if (-not $SkipInstaller) { Find-Makensis } else { $null }
@@ -235,14 +245,11 @@ if ($SkipBuild) {
     }
     if ($BuildId -and $BuildId -cne $ids[0]) { throw 'BuildId differs from the staged Windows build.' }
     $buildId = $ids[0]
-} else {
-    if (-not $BuildId) {
-        $buildId = $commit.Substring(0, 12) + '-' + (Get-Date).ToUniversalTime().ToString('yyyyMMddHHmmss')
-    }
-    $dxc = Find-Dxc
-    & $dxc -help | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "DXC failed to start at '$dxc'." }
+} elseif (-not $BuildId) {
+    $buildId = $commit.Substring(0, 12) + '-' + (Get-Date).ToUniversalTime().ToString('yyyyMMddHHmmss')
+}
 
+function Build-Frontend {
     # pnpm builds the launcher's web UI: check for it (or corepack's) before the long fat-LTO
     # build rather than failing after it (#128).
     $pnpm = @(if (Get-Command pnpm -ErrorAction SilentlyContinue) {
@@ -267,6 +274,14 @@ if ($SkipBuild) {
     # Fail on dependency or UI errors before spending minutes linking the runtime.
     Invoke-Build $launcherDir @{ COREPACK_ENABLE_AUTO_PIN = '0' } { & $pnpm[0] @pnpmArgs install --frozen-lockfile }
     Invoke-Build $launcherDir @{ COREPACK_ENABLE_AUTO_PIN = '0' } { & $pnpm[0] @pnpmArgs run build }
+}
+
+if (-not $SkipBuild -and $BuildStage -ne 'Launcher') {
+    $dxc = Find-Dxc
+    & $dxc -help | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "DXC failed to start at '$dxc'." }
+
+    if ($BuildStage -eq 'All') { Build-Frontend }
 
     # vodka.exe: fat LTO and one codegen unit, as the published builds are.
     Invoke-Build $repo @{
@@ -278,7 +293,13 @@ if ($SkipBuild) {
         CARGO_PROFILE_RELEASE_CODEGEN_UNITS = '1'
         VODKA_BUILD_ID = $buildId
     } { cargo build --release --locked -p larp --target $targetTriple }
+}
 
+if (-not $SkipBuild -and $BuildStage -ne 'Runtime') {
+    if ($BuildStage -eq 'Launcher') {
+        Assert-BuildId 'vodka.exe' ([IO.File]::ReadAllBytes($exe)) $buildId
+        Build-Frontend
+    }
     # Embed the web UI built above.
     Invoke-Build (Join-Path $launcherDir 'src-tauri') @{
         RUSTFLAGS = $null
@@ -289,7 +310,9 @@ if ($SkipBuild) {
 }
 
 Assert-BuildId 'vodka.exe' ([IO.File]::ReadAllBytes($exe)) $buildId
-Assert-BuildId 'vodka-launcher.exe' ([IO.File]::ReadAllBytes($launcherExe)) $buildId
+if ($BuildStage -ne 'Runtime') {
+    Assert-BuildId 'vodka-launcher.exe' ([IO.File]::ReadAllBytes($launcherExe)) $buildId
+}
 
 # build.rs writes shader output below the checkout, independent of CARGO_TARGET_DIR.
 $shaderSource = Join-Path $repo 'shaders\replace'
@@ -354,6 +377,11 @@ foreach ($source in $sources) {
         }
         $shaderFiles[$odName] = $od
     }
+}
+
+if ($BuildStage -eq 'Runtime') {
+    Write-Host "Verified runtime build $buildId ($($shaderFiles.Count) shader files)."
+    return
 }
 
 $package = 'vodka-win64'

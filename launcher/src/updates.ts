@@ -41,7 +41,7 @@ function updateMenu(): string {
       <p>${tx('Download {0} and extract it into a new folder.', state.boot.platform.archive)}</p>
       <button type="button" data-action="open-link" data-link="releases">${icons.download}${tx('Open releases')}</button>` : `
       <button type="button" data-action="review-update" id="menu-update" hidden></button>
-      <button type="button" data-action="check-update" id="menu-check" title="${tx('Check for updates (GitHub · chendaleiQ/vodka)')}">${icons.refresh}${tx('Check for updates')}</button>
+      <button type="button" data-action="check-update" id="menu-check" title="${tx('Check for updates (Tencent Cloud → GitHub)')}">${icons.refresh}${tx('Check for updates')}</button>
       <button type="button" data-action="previous-versions" id="menu-versions" aria-haspopup="dialog">${icons.revert}${tx('Other versions')}</button>
       <p role="status" id="update-result" hidden></p>`}
     </div>`
@@ -62,7 +62,7 @@ function drawUpdateUi(): void {
     rail.innerHTML = `<bdi dir="ltr" class="rail-update-ver">v${esc(version)}</bdi><span class="rail-update-label">${esc(label)}</span>
       ${available ? `<span class="compact-update">${icons.download}<bdi dir="ltr">v${esc(available.latestVersion)}</bdi></span>` : ''}`
     rail.title = !available && !state.updateInstalling && !state.updateChecking && state.boot.platform?.updateMode !== 'manual'
-      ? t('VODKA v{0} — check for updates (GitHub · chendaleiQ/vodka)', version)
+      ? t('VODKA v{0} — check for updates (Tencent Cloud → GitHub)', version)
       : `VODKA v${version} · ${label}`
     rail.setAttribute('aria-label', rail.title)
   }
@@ -170,11 +170,12 @@ function showUpdate(): void {
   const dialog = document.createElement('dialog')
   dialog.className = 'version-picker'
   dialog.setAttribute('aria-labelledby', 'version-title')
+  const source = info.source === 'Tencent Cloud' ? t('Tencent Cloud') : 'GitHub · chendaleiQ/vodka'
   const size = info.assetSize ? ` · ${formatBytes(info.assetSize)}` : ''
   dialog.innerHTML = `
     <h2 id="version-title">${tx('VODKA {0} is available', info.latestVersion)}${esc(size)}</h2>
     <p>${tx('Installed v{0}', info.currentVersion)}</p>
-    <p>${tx('VODKA will verify the download against the SHA-256 checksum from {0}.', 'GitHub · chendaleiQ/vodka')}</p>
+    <p>${tx('VODKA will verify the download against the SHA-256 checksum from {0}.', source)}</p>
     <div class="release-notes" tabindex="0" dir="auto">${esc(info.notes.trim() || info.releaseName)}</div>
     <p>${tx('Your settings, saves and shader cache are kept.')}</p>
     <div class="version-actions">

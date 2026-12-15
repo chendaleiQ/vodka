@@ -48,6 +48,8 @@ jobs:
       vodka_tag: ${{ steps.sync.outputs.vodka_tag }}
       kerosene_tag: ${{ steps.sync.outputs.kerosene_tag }}
       build: ${{ steps.candidate.outputs.build }}
+      build_id: ${{ steps.candidate.outputs.build_id }}
+      repair: ${{ steps.candidate.outputs.repair }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -74,9 +76,15 @@ jobs:
         run: |
           if gh release view "$TAG" --json isDraft,isPrerelease --jq '.isDraft == false and .isPrerelease == false' | grep -qx true; then
             echo "Already released $TAG"
+            # A failed upload can be retried without rebuilding or re-tagging.
+            if ! curl -fsS --max-time 12 --max-filesize 2097152 https://codex-reset.opentunnel.asia/vodka-updates/index.json |
+                 jq -e --arg tag "$TAG" '(.payload | fromjson | .releases[0].tag) == $tag' >/dev/null; then
+              echo "repair=true" >> "$GITHUB_OUTPUT"
+            fi
             exit 0
           fi
           git bundle create "$RUNNER_TEMP/candidate.bundle" HEAD
+          echo "build_id=$(git rev-parse HEAD | cut -c1-12)-$(date -u +%Y%m%d%H%M%S)" >> "$GITHUB_OUTPUT"
           echo "build=true" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         if: steps.candidate.outputs.build == 'true'
@@ -86,42 +94,54 @@ jobs:
           retention-days: 3
           if-no-files-found: error
 
-  windows:
+  check:
     needs: prepare
     if: needs.prepare.outputs.build == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        task: [check, package]
     runs-on: windows-2025
     timeout-minutes: 90
-    defaults:
+    defaults: &windows-defaults
       run:
         shell: pwsh
-    env:
+    env: &candidate-env
       CANDIDATE: ${{ needs.prepare.outputs.commit }}
+      BUILD_ID: ${{ needs.prepare.outputs.build_id }}
       KEROSENE_COMMIT: ${{ needs.prepare.outputs.kerosene }}
       KEROSENE_TAG: ${{ needs.prepare.outputs.kerosene_tag }}
       VODKA_TEST_RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
       CARGO_PROFILE_TEST_DEBUG: 0
     steps:
-      - uses: actions/download-artifact@v4
+      - &download-candidate
+        uses: actions/download-artifact@v4
         with:
           name: candidate
           path: ${{ runner.temp }}
-      - name: Check out the candidate without write credentials
+      - &checkout-candidate
+        name: Check out the candidate without write credentials
         run: |
           git -c core.autocrlf=false clone -q "$env:RUNNER_TEMP/candidate.bundle" .
           if ($LASTEXITCODE -ne 0 -or (git rev-parse HEAD) -ne $env:CANDIDATE) { throw 'Incorrect candidate' }
           git config core.autocrlf false
+      - &checkout-plugin
+        name: Verify the pinned plugin source
+        run: |
           git -c core.autocrlf=false clone -q --branch $env:KEROSENE_TAG --depth 1 https://github.com/ACDevkit/Kerosene.git "$env:RUNNER_TEMP/Kerosene"
           if ($LASTEXITCODE -ne 0 -or (git -C "$env:RUNNER_TEMP/Kerosene" rev-parse HEAD) -ne $env:KEROSENE_COMMIT) { throw 'Incorrect plugin source' }
-      - uses: actions/setup-node@v4
+      - &setup-node
+        uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - run: npm install --global pnpm@11.21.0
+      - &install-pnpm
+        run: npm install --global pnpm@11.21.0
+      # v2.9.3 normalizes workspace versions and strips local crates. Keep
+      # test, runtime and launcher targets separate, including the two Cargo workspaces.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: integrated-check-v1
+          cache-bin: false
+          workspaces: |
+            .
+            launcher/src-tauri
       - name: Check updates, packaging and Windows runtime
-        if: matrix.task == 'check'
         run: |
           python -B -m unittest discover -s integration -p test_release.py -v
           if ($LASTEXITCODE) { throw 'Release tests failed' }
@@ -131,30 +151,127 @@ jobs:
           if ($LASTEXITCODE) { throw 'Missing Chinese overlay glyphs' }
           ./scripts/tests/build-release.ps1
           ./scripts/check.ps1
+
+  plugin:
+    needs: prepare
+    if: needs.prepare.outputs.build == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 90
+    defaults: *windows-defaults
+    env: *candidate-env
+    outputs:
+      sha256: ${{ steps.compile.outputs.sha256 }}
+    steps:
+      - *download-candidate
+      - *checkout-candidate
+      - *checkout-plugin
+      - &patch-plugin
+        name: Apply integration patch
+        run: |
+          git -C "$env:RUNNER_TEMP/Kerosene" apply --ignore-space-change "$PWD/integration/kerosene.patch"
+          if ($LASTEXITCODE) { throw 'Kerosene integration conflict' }
       - name: Build the offline plugin from pinned source
-        if: matrix.task == 'package'
+        id: compile
+        run: |
+          $src = "$env:RUNNER_TEMP/Kerosene"
+          cmd /d /c "call `"$src\build.bat`" < nul"
+          if ($LASTEXITCODE) { throw 'Kerosene build failed' }
+          "sha256=$((Get-FileHash "$src/build/Kerosene.asi").Hash)" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plugin
+          path: ${{ runner.temp }}/Kerosene/build/Kerosene.asi
+          retention-days: 3
+          if-no-files-found: error
+
+  runtime:
+    needs: prepare
+    if: needs.prepare.outputs.build == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 90
+    defaults: *windows-defaults
+    env: *candidate-env
+    outputs:
+      sha256: ${{ steps.compile.outputs.sha256 }}
+    steps:
+      - *download-candidate
+      - *checkout-candidate
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: integrated-runtime-v1
+          cache-bin: false
+          workspaces: . -> target/runtime
+      - name: Build and verify the runtime and fresh DXIL
+        id: compile
+        run: |
+          ./scripts/build-release.ps1 -BuildStage Runtime -BuildId $env:BUILD_ID -SkipInstaller -TargetDir target/runtime
+          $archive = "$env:RUNNER_TEMP/runtime.tar"
+          tar -cf $archive -C "$PWD/target/runtime" x86_64-pc-windows-msvc/release/vodka.exe -C "$PWD/target" shader-replace
+          if ($LASTEXITCODE) { throw 'Runtime staging failed' }
+          "sha256=$((Get-FileHash $archive).Hash)" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@v4
+        with:
+          name: runtime
+          path: ${{ runner.temp }}/runtime.tar
+          retention-days: 3
+          if-no-files-found: error
+
+  windows:
+    needs: [prepare, runtime, plugin]
+    runs-on: windows-2025
+    timeout-minutes: 90
+    defaults: *windows-defaults
+    env: *candidate-env
+    steps:
+      - *download-candidate
+      - *checkout-candidate
+      - *checkout-plugin
+      - *patch-plugin
+      - *setup-node
+      - *install-pnpm
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: integrated-launcher-v1
+          cache-bin: false
+          workspaces: launcher/src-tauri -> ../../target/launcher
+      - uses: actions/download-artifact@v4
+        with:
+          name: runtime
+          path: ${{ runner.temp }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: plugin
+          path: ${{ runner.temp }}/Kerosene/build
+      - name: Verify both inputs and stage DXIL before compiling the launcher
+        env:
+          RUNTIME_SHA: ${{ needs.runtime.outputs.sha256 }}
+          PLUGIN_SHA: ${{ needs.plugin.outputs.sha256 }}
+        run: |
+          $archive = "$env:RUNNER_TEMP/runtime.tar"
+          $plugin = "$env:RUNNER_TEMP/Kerosene/build/Kerosene.asi"
+          if ((Get-FileHash $archive).Hash -ne $env:RUNTIME_SHA) { throw 'Runtime transfer mismatch' }
+          if ((Get-FileHash $plugin).Hash -ne $env:PLUGIN_SHA) { throw 'Plugin transfer mismatch' }
+          if ((Get-Item $plugin).VersionInfo.ProductVersion -ne $env:KEROSENE_TAG.Substring(1)) { throw 'Plugin version mismatch' }
+          # Runtime already checked shader freshness against this candidate. Use
+          # extraction time here because this independent checkout has newer mtimes.
+          New-Item -ItemType Directory -Force target | Out-Null
+          tar -xmf $archive -C target
+          if ($LASTEXITCODE) { throw 'Runtime extraction failed' }
+      - name: Download the pinned ViceHook archive
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $src = "$env:RUNNER_TEMP/Kerosene"
-          git -C $src apply --ignore-space-change "$PWD/integration/kerosene.patch"
-          if ($LASTEXITCODE) { throw 'Kerosene integration conflict' }
-          cmd /d /c "call `"$src\build.bat`" < nul"
-          if ($LASTEXITCODE) { throw 'Kerosene build failed' }
           $version = $env:KEROSENE_TAG.Substring(1)
-          if ((Get-Item "$src/build/Kerosene.asi").VersionInfo.ProductVersion -ne $version) { throw 'Plugin version mismatch' }
           gh release download $env:KEROSENE_TAG --repo ACDevkit/Kerosene --pattern "Kerosene-$version-larp.zip" --output "$env:RUNNER_TEMP/larp.zip"
-      - name: Build VODKA and package one installer
-        if: matrix.task == 'package'
+      - name: Build the launcher and package one installer
         run: |
           if (!(Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe") -and !(Get-Command makensis -ErrorAction SilentlyContinue)) {
             choco install nsis --yes --no-progress
             if ($LASTEXITCODE) { throw 'NSIS installation failed' }
           }
-          ./scripts/build-release.ps1 -SkipInstaller
+          ./scripts/build-release.ps1 -BuildStage Launcher -BuildId $env:BUILD_ID -SkipInstaller
           python -B integration/package.py "$env:RUNNER_TEMP/Kerosene" "$env:RUNNER_TEMP/larp.zip"
       - name: Exercise Setup and the launcher's full replacement transaction
-        if: matrix.task == 'package'
         run: |
           ./integration/check-install.ps1
           $env:VODKA_TEST_RELEASE_ZIP = (Resolve-Path 'dist/integrated/vodka-win64.zip').Path
@@ -163,7 +280,6 @@ jobs:
           if ($LASTEXITCODE) { throw 'Update transaction failed' }
           if (!(Select-String 'fn verify_downloaded_history_fixture\(' launcher/src-tauri/src/updater/install.rs)) { throw 'Missing upgrade fixture' }
       - uses: actions/upload-artifact@v4
-        if: matrix.task == 'package'
         with:
           name: windows
           path: dist/integrated/*
@@ -171,7 +287,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [prepare, windows]
+    needs: [prepare, check, windows]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -213,3 +329,54 @@ jobs:
             'F4 打开扩展菜单，F7 切换第一人称，F9 显示性能面板，F10 打开设置。F4 默认主题和 F10 上下选行，回车切换开关，左右预览数值，回车保存。Esc 或退格先取消预览，再返回。改键时 Esc 取消，Delete 清除。F10 用 Tab 换页。整合版由社区维护，包含 KLVS and Z-ROX 的研究成果。' > "$RUNNER_TEMP/notes"
           gh release create "$TAG" VODKA-Setup.exe vodka-win64.zip SHA256SUMS.txt Kerosene-source.zip \
             --verify-tag --latest --title "VODKA + Kerosene $TAG" --notes-file "$RUNNER_TEMP/notes"
+
+  mirror:
+    needs: [prepare, publish]
+    if: >-
+      !cancelled() && github.repository == 'chendaleiQ/vodka' && github.ref == 'refs/heads/main' &&
+      needs.prepare.result == 'success' && (needs.publish.result == 'success' ||
+      (needs.publish.result == 'skipped' && needs.prepare.outputs.repair == 'true'))
+    runs-on: ubuntu-24.04
+    environment: vodka-mirror
+    permissions:
+      contents: read
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          persist-credentials: false
+      - name: Sign the release list and publish missing assets to Tencent Cloud
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MIRROR_HOST: ${{ secrets.MIRROR_HOST }}
+          MIRROR_KNOWN_HOSTS: ${{ secrets.MIRROR_KNOWN_HOSTS }}
+          MIRROR_SSH_KEY: ${{ secrets.MIRROR_SSH_KEY }}
+          MIRROR_SIGNING_KEY: ${{ secrets.MIRROR_SIGNING_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          keys=$(mktemp -d)
+          trap 'rm -rf -- "$keys"' EXIT
+          printf '%s\n' "$MIRROR_SSH_KEY" > "$keys/upload"
+          printf '%s\n' "$MIRROR_KNOWN_HOSTS" > "$keys/known_hosts"
+          printf '%s\n' "$MIRROR_SIGNING_KEY" > "$keys/sign.pem"
+          unset MIRROR_KNOWN_HOSTS MIRROR_SSH_KEY MIRROR_SIGNING_KEY
+          for attempt in 1 2 3; do
+            if python3 -I integration/mirror/publish.py --credentials "$keys" --directory "$RUNNER_TEMP/mirror"; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            sleep $((attempt * 5))
+          done
+      - name: Verify the public signed index and both download paths
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          base=https://codex-reset.opentunnel.asia/vodka-updates
+          curl --retry 3 --max-time 25 -fsS "$base/index.json" -o "$RUNNER_TEMP/public.json"
+          cmp "$RUNNER_TEMP/mirror/index.json" "$RUNNER_TEMP/public.json"
+          for asset in vodka-win64.zip VODKA-Setup.exe; do
+            curl --retry 3 --max-time 30 -fsSI "$base/$TAG/$asset" >/dev/null
+          done
