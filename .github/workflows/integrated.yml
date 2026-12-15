@@ -1,4 +1,4 @@
-name: VODKA + Kerosene
+name: 构建并发布 VODKA 整合版
 
 on:
   workflow_call:

@@ -2,7 +2,7 @@ name: 发布腾讯云更新镜像
 
 on:
   workflow_run:
-    workflows: ['VODKA + Kerosene', '检查 VODKA 和 Kerosene 上游发布']
+    workflows: ['构建并发布 VODKA 整合版', '检查 VODKA 和 Kerosene 上游发布']
     types: [completed]
     branches: [main]
   workflow_dispatch:
