@@ -20,6 +20,10 @@
 
 [定时检查](../.github/workflows/upstreams.yml) 按每小时第 7、17、27、37、47 和 57 分钟的计划调用[发布任务](../.github/workflows/integrated.yml)，检查两个仓库的 GitHub Releases。GitHub 可能延迟或跳过定时任务。[查看实际定时运行记录](https://github.com/chendaleiQ/vodka/actions/workflows/upstreams.yml?query=event%3Aschedule)。若长时间没有记录，可重新启用该工作流，并手动运行一次，保持两个选项均不勾选。只跟随 releases/latest，忽略普通提交、单独的标签、草稿和预发布。Kerosene 名称中带 alpha 但按正式版发布时也会跟进。两边任意一边有新版时，任务验证标签、提交和下载摘要，合并 VODKA 的新发布提交，为整合版递增版本。版本文件只允许包含上游原文、整合版版本信息和验签依赖。上游工作流、整合脚本不参与自动合并。Kerosene 的改动通过补丁跟随新源码，直接应用失败时用新旧两版源码和本地补丁尝试三方合并。
 
+[备用检查](../.github/workflows/upstream-watch.yml) 也运行在 GitHub。仓库变量 `VODKA_WATCH_ENABLED=true` 时，首次推送工作流或手动启动会进入只允许 main 的 `upstream-delay` 环境。环境必须配置 10 分钟等待时间，无需密钥。每轮检查只排入一个后续任务，等待期间不占用执行器。原生定时每小时也可重新启动备用检查。可在[运行记录](https://github.com/chendaleiQ/vodka/actions/workflows/upstream-watch.yml)查看等待中的下一轮和已完成的版本对比。该链使用 `workflow_dispatch`，和原生 `schedule` 分开统计。
+
+有构建在跑或最近已检查成功时，会跳过重复检查。两个上游标签与锁定版本一致且整合版已发布时，不启动构建。失败后同一次更新退避一小时，更新的上游发布或主分支修复可提前重试。停止请将变量设为 `false`，并取消等待中的任务。主检查被禁用、main 连续 60 天无提交或环境计时异常时不会继续派发。若链路中断且原生定时也未恢复，手动运行一次「上游发布备用检查」可重新启动。
+
 Windows 任务分开运行自动化测试和构建，执行 NSIS 静默安装、覆盖升级和启动器真实 ZIP 替换测试。仅全部成功后才允许发布任务推送候选提交与标签、创建 Release。失败时查看 Actions 日志，在 main 修复后重新运行。已有正式版且只改了本仓库时，手动运行工作流并勾选递增版本。发布前确认两个上游的变更和发布包来源可信。自动化测试不加载游戏，也不能验证实际帧率、游戏兼容性、按键手感和画面。
 
 ## 自动汉化和界面适配

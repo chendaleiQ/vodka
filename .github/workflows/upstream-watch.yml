@@ -1,0 +1,41 @@
+name: 上游发布备用检查
+
+on:
+  workflow_dispatch:
+  # Restart a broken chain if native scheduling becomes available.
+  schedule:
+    - cron: '23 * * * *'
+  push:
+    branches: [main]
+    paths: ['.github/workflows/upstream-watch.yml', 'integration/upstream_watch.py']
+
+permissions: {}
+
+# One running check and at most one pending successor, including manual starts.
+concurrency:
+  group: vodka-upstream-watch
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: >-
+      github.repository == 'chendaleiQ/vodka' && github.ref == 'refs/heads/main' &&
+      github.run_attempt == 1 && vars.VODKA_WATCH_ENABLED == 'true'
+    environment:
+      name: upstream-delay
+      deployment: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: integration/upstream_watch.py
+          sparse-checkout-cone-mode: false
+      - name: Check releases and queue one delayed successor
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I integration/upstream_watch.py
