@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
 
-from ai_model import ENDPOINT, MODEL, Muse, _valid
+from ai_model import ENDPOINT, MODEL, REVIEWED_F10, Muse, _valid
 
 
 def response(answer, status='completed'):
@@ -35,6 +35,16 @@ class ModelTests(unittest.TestCase):
         self.assertTrue(body['text']['format']['strict'])
         self.assertFalse(body['store'])
         self.assertNotIn('tools', body)
+
+    def test_reviewed_f10_text_is_valid_and_only_exact_matches_skip_the_model(self):
+        self.assertEqual(self.client.translate('F10 设置说明', list(REVIEWED_F10)), list(REVIEWED_F10.values()))
+        self.request.assert_not_called()
+        self.request.return_value = response({'t0': '帧变换范围限制'})
+        result = self.client.translate('F10 设置名称', ['Frame Warp reach', 'Frame Warp reach limit'])
+        self.assertEqual(result, ['帧变换最大旋转角度', '帧变换范围限制'])
+        self.assertEqual(self.client.translations, 1)
+        self.assertEqual(self.client.translate('VODKA launcher settings', ['Frame Warp reach']), result[:1])
+        self.request.assert_called_once()
 
     def test_identifiers_and_numbers_are_checked(self):
         for bad in ('DLSS 2 开启 %d', '开启 3 %d', 'DLSS 3 开启 %s', 'DLSS 3 %d\n开',

@@ -15,6 +15,30 @@ TOKENS = re.compile(r'%(?:%|[-+#0]*\d*(?:\.\d+)?(?:ll|l|z)?[diuoxXfFeEgGcs])|\{[
 TECH = re.compile(r'\b(?:VODKA|Kerosene|DLSS|XeSS|FSR|RTX|HDR10?|VRAM|F[1-9][0-9]?|[\w-]+\.(?:dll|ini|exe|json))\b', re.ASCII)
 
 
+# Reviewed F10 strings keyed by the exact upstream English. A new upstream
+# wording needs a fresh translation and cannot inherit an outdated description.
+REVIEWED_F10 = {
+    'Reflex 2 Frame Warp': 'Reflex 2 帧变换',
+    'Frame Warp reach': '帧变换最大旋转角度',
+    'Rain Fix override (F10)': '覆盖降雨修复设置（F10）',
+    'Map / View': '地图 / 视图',
+    ('Experimental. Warps the 3D view to your aim. RTX, nvngx_latewarp.dll and an upscaler. '
+     'Alone or with DLSS FG, not FSR/XeSS FG. Off by default.'):
+        ('实验功能，默认关闭。按瞄准方向调整 3D 画面。需 RTX、nvngx_latewarp.dll 和超分辨率。'
+         '可单用或配合 DLSS 帧生成，不兼容 FSR/XeSS 帧生成。'),
+    ("Degrees Frame Warp may turn a frame (less in 3rd person, vehicles, low FPS). "
+     "Above 1.9 leaves NGX's cleanest kernel: more edge smear."):
+        '每帧可旋转的角度。第 3 人称、乘车或低帧率时会减小。超过 1.9 度后，NGX 的画面边缘可能出现更多拖影。',
+    'Default follows the launcher. On or Off overrides it immediately. Missions and cutscenes keep their own rain.':
+        '默认跟随启动器。选「开启」或「关闭」立即生效，任务和过场动画仍按剧情降雨。',
+    ('Sends the View button to open the map. For Quick Navigation, hold D-Pad Down and press Space '
+     'to cycle cameras. Press F7 for first-person view.'):
+        '按视图键打开地图。按住方向键下打开快速导航，同时按空格键切换镜头。按 F7 切换第一人称视角。',
+    'Hold for Quick Navigation. Press Space while holding to cycle cameras.':
+        '按住打开快速导航，同时按空格键切换镜头。',
+}
+
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
@@ -93,7 +117,12 @@ class Muse:
             missing = [t for t in texts if t not in self.menu_labels]
             labels = self.menu_labels | dict(zip(missing, self._batch(context, missing), strict=True))
             return [labels[t] for t in texts]
-        result = self._batch(context, texts)
+        if context.startswith('F10 '):
+            missing = [t for t in texts if t not in REVIEWED_F10]
+            fresh = dict(zip(missing, self._batch(context, missing), strict=True))
+            result = [_valid(t, REVIEWED_F10[t]) if t in REVIEWED_F10 else fresh[t] for t in texts]
+        else:
+            result = self._batch(context, texts)
         if context.startswith('F10 设置名称'):
             self.menu_labels.update(zip(texts, result, strict=True))
         return result
