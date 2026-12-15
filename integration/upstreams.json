@@ -1,8 +1,8 @@
 {
-  "version": "1.0.7",
+  "version": "1.0.8",
   "vodka": {
-    "tag": "v0.7.3",
-    "commit": "8ae22b02f19c15bf0da60a8f0d4fb076004e88f7"
+    "tag": "v0.7.5",
+    "commit": "926b76cb0a931daeb6f8bf04cd99907f4ff2f1cf"
   },
   "kerosene": {
     "tag": "v0.12.1-alpha",
