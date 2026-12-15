@@ -154,6 +154,7 @@ export interface UpdateInfo {
   assetUrl: string | null
   assetSize: number | null
   checksumsUrl: string | null
+  signedSha256: string | null
   source?: string
 }
 

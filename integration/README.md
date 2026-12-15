@@ -18,7 +18,7 @@
 
 1.0.4 引入 VODKA 0.7.2 和新版启动器。旧更新器会跳过四种着色器绑定文件。新启动器只在同目录的核心构建编号和对应 DXIL 内容均匹配时补齐缺失的文件，跳过自定义文件和链接。Windows 打包测试会从实际发布包中移除这四类文件，验证恢复结果逐字节相同，并再次运行确认无重复写入。后续版本正常通过 ZIP 安装完整绑定文件。
 
-[发布任务](../.github/workflows/integrated.yml) 按每小时第 8、18、28、38、48 和 58 分钟的计划检查两个仓库的 GitHub Releases。GitHub 可能延迟或跳过定时任务。[查看实际定时运行记录](https://github.com/chendaleiQ/vodka/actions/workflows/integrated.yml?query=event%3Aschedule)。若长时间没有记录，可重新启用该工作流，并手动运行一次，保持两个选项均不勾选。只跟随 releases/latest，忽略普通提交、单独的标签、草稿和预发布。Kerosene 名称中带 alpha 但按正式版发布时也会跟进。两边任意一边有新版时，任务验证标签、提交和下载摘要，合并 VODKA 的新发布提交，为整合版递增版本。版本文件只允许包含上游原文和本脚本添加的版本信息。上游工作流、整合脚本不参与自动合并。Kerosene 的改动通过补丁跟随新源码，直接应用失败时用新旧两版源码和本地补丁尝试三方合并。
+[定时检查](../.github/workflows/upstreams.yml) 按每小时第 7、17、27、37、47 和 57 分钟的计划调用[发布任务](../.github/workflows/integrated.yml)，检查两个仓库的 GitHub Releases。GitHub 可能延迟或跳过定时任务。[查看实际定时运行记录](https://github.com/chendaleiQ/vodka/actions/workflows/upstreams.yml?query=event%3Aschedule)。若长时间没有记录，可重新启用该工作流，并手动运行一次，保持两个选项均不勾选。只跟随 releases/latest，忽略普通提交、单独的标签、草稿和预发布。Kerosene 名称中带 alpha 但按正式版发布时也会跟进。两边任意一边有新版时，任务验证标签、提交和下载摘要，合并 VODKA 的新发布提交，为整合版递增版本。版本文件只允许包含上游原文、整合版版本信息和验签依赖。上游工作流、整合脚本不参与自动合并。Kerosene 的改动通过补丁跟随新源码，直接应用失败时用新旧两版源码和本地补丁尝试三方合并。
 
 Windows 任务分开运行自动化测试和构建，执行 NSIS 静默安装、覆盖升级和启动器真实 ZIP 替换测试。仅全部成功后才允许发布任务推送候选提交与标签、创建 Release。失败时查看 Actions 日志，在 main 修复后重新运行。已有正式版且只改了本仓库时，手动运行工作流并勾选递增版本。发布前确认两个上游的变更和发布包来源可信。自动化测试不加载游戏，也不能验证实际帧率、游戏兼容性、按键手感和画面。
 
@@ -69,4 +69,4 @@ Windows 分开执行测试、核心和 Kerosene 构建。启动器内嵌核心�
 
 部署时将 [接收脚本](mirror/receive.py) 放在源站的 `/usr/local/lib/vodka-receive.py`，仅 root 能修改，依赖 Python 3.11+ 和 cryptography。专用账号 `vodka-publish` 仅可写入 `/srv/vodka-updates`，使用 root 管理的 authorized_keys 和 `restrict,command="/usr/bin/timeout 1200 /usr/bin/python3 -I /usr/local/lib/vodka-receive.py"`。在对应 TLS 虚拟主机包含 [Nginx 片段](mirror/nginx.conf)。环境密钥为 MIRROR_HOST、MIRROR_KNOWN_HOSTS（别名 vodka-origin）、MIRROR_SSH_KEY 和 MIRROR_SIGNING_KEY（Ed25519 PEM）。密钥不进入安装包和构建任务。变更签名公钥须同步接收端与启动器并安排旧客户端过渡。
 
-上传中断可重跑失败任务。已有正式版时，后续检查若发现镜像缺失或落后，会补传而不重复编译。手动运行工作流并保留两个选项关闭也会执行这项检查。
+上传中断可重跑失败任务。已有正式版时，后续检查若发现镜像缺失或落后，会补传而不重复编译。定时检查还会验证公开清单的签名和最新版本的三个下载地址。手动运行发布工作流并保留两个选项关闭，若上游没有变化也会重新核对镜像上保留的所有文件。

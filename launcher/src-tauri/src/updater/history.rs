@@ -1,4 +1,4 @@
-//! Release selection is repeated at install time. The UI supplies a tag, never URLs.
+//! Release selection is repeated at install time. The UI can constrain the result, never supply URLs.
 use super::*;
 use serde::de::DeserializeOwned;
 
@@ -271,6 +271,33 @@ mod tests {
                 .latest_version,
             "1.0.1"
         );
+    }
+
+    #[test]
+    fn approval_pins_version_size_and_signed_digest_for_updates_and_rollbacks() {
+        for (tag, rollback) in [("v1.65535.1", false), ("v1.0.0", true)] {
+            let mut fresh = info(fixture(tag), None).unwrap();
+            let mut approval: UpdateApproval = serde_json::from_value(serde_json::json!({
+                "tag": tag, "rollback": rollback, "assetSize": 42, "signedSha256": null,
+            }))
+            .unwrap();
+            approval.verify(&fresh).unwrap(); // GitHub at both check and install.
+            fresh.signed_sha256 = Some("ab".repeat(32));
+            let wire = serde_json::to_value(&fresh).unwrap();
+            assert_eq!(wire["signedSha256"], "ab".repeat(32));
+            approval.signed_sha256 = fresh.signed_sha256.clone();
+            approval.verify(&fresh).unwrap();
+            let mut changed = fresh.clone();
+            changed.latest_version = "1.0.2".into();
+            assert!(approval.verify(&changed).is_err());
+            changed = fresh.clone();
+            changed.asset_size = Some(43);
+            assert!(approval.verify(&changed).is_err());
+            fresh.signed_sha256 = Some("cd".repeat(32));
+            assert!(approval.verify(&fresh).is_err());
+            fresh.signed_sha256 = None; // Recheck fell back to unsigned metadata.
+            assert!(approval.verify(&fresh).is_err());
+        }
     }
 
     #[test]

@@ -68,6 +68,7 @@ const messages: Record<string, string> = {
   'Parsing GitHub release metadata': '无法解析 GitHub 的版本信息',
   'Expected a stable release': '需要稳定版。',
   'Unexpected release page': '版本发布页地址与预期不符。',
+  'The selected release changed or could not be verified. Check for updates and try again.': '所选版本已变更或无法验证。请重新检查更新，确认版本后再试。',
   'Invalid release asset size': '发布文件大小无效。',
   'Invalid launcher version': '启动器版本号无效。',
   'Not a VODKA executable': '所选文件不是有效的 VODKA 程序。',

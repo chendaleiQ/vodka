@@ -8,6 +8,7 @@ import re
 import sys
 import tempfile
 
+from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 ROOT = Path('/srv/vodka-updates')
@@ -63,9 +64,21 @@ def sync(root, stream, out):
     check(len(line) <= 2 * 1024 * 1024 and line.endswith(b'\n'))
     entries = verify(line)
     index = root / 'index.json'
-    if index.exists():
-        current = verify(index.read_bytes())
-        order = lambda r: tuple(map(int, TAG.fullmatch(r['tag']).groups()))
+    # Keep an independently verified copy to repair a damaged public index
+    # without losing the high-water mark or trusting unsigned metadata.
+    saved = root / '.verified'
+    previous = []
+    for path in (index, saved):
+        if path.exists():
+            try:
+                previous.append(verify(path.read_bytes()))
+            except (InvalidSignature, ValueError, TypeError, KeyError, AttributeError):
+                pass
+    if index.exists() or saved.exists():
+        check(previous)
+    for current in previous:
+        def order(r):
+            return tuple(map(int, TAG.fullmatch(r['tag']).groups()))
         check(order(entries[0]) >= order(current[0]))
         old = {r['tag']: r for r in current}
         # Published tags are immutable, including their rollback archives.
@@ -87,6 +100,7 @@ def sync(root, stream, out):
             store(path, data)
             del data
     # The index becomes visible only after all referenced recent files exist.
+    store(saved, line)
     store(index, line)
     for path in root.iterdir():
         if TAG.fullmatch(path.name) and path.name not in keep and path.is_dir():

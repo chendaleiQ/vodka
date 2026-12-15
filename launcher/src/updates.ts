@@ -189,7 +189,7 @@ function showUpdate(): void {
   next.onclick = event => {
     if (!dialog.open || event.detail > 1 || info.latestVersion !== state.updateInfo?.latestVersion) return
     dialog.close()
-    void installUpdate()
+    void installUpdate(info)
   }
   document.querySelector('#app')!.append(dialog)
   dialog.showModal()
@@ -268,7 +268,8 @@ async function showPreviousVersions(): Promise<void> {
     picker.focus()
     next.onclick = () => {
       const version = picker.value
-      if (!versions.some(v => v.latestVersion === version)) return
+      const selected = versions.find(v => v.latestVersion === version)
+      if (!selected) return
       title.textContent = t('Install VODKA v{0}?', version)
       status.textContent = t('This replaces VODKA and its launcher. Your game and saves stay in place. Older versions may ignore newer settings.')
       picker.parentElement!.hidden = true
@@ -278,7 +279,7 @@ async function showPreviousVersions(): Promise<void> {
         // A double-click on Roll back must not approve the replacement.
         if (!dialog.open || event.detail > 1) return
         dialog.close()
-        void installUpdate('v' + version)
+        void installUpdate(selected, true)
       }
     }
   } catch {
@@ -286,7 +287,7 @@ async function showPreviousVersions(): Promise<void> {
   }
 }
 
-async function installUpdate(version?: string): Promise<void> {
+async function installUpdate(info: UpdateInfo, rollback = false): Promise<void> {
   if (state.boot?.platform?.updateMode === 'manual') return
   if (state.updateInstalling) return
   if (state.modsBusy || state.setupBusy) {
@@ -301,12 +302,16 @@ async function installUpdate(version?: string): Promise<void> {
     setNotice(t('Wait for runtime installation to finish before updating.'), true)
     return
   }
+  const approval = {
+    tag: 'v' + info.latestVersion, rollback,
+    assetSize: info.assetSize, signedSha256: info.signedSha256,
+  }
   setUpdateEditingLocked(true)
   state.updateProgress = { stage: 'checking', message: 'Starting update…', bytes: 0, total: null }
   views.updateChrome()
   try {
     await flushPendingWrites()
-    await invoke<UpdateInfo>('install_update', { larpExe: state.config.paths.larpExe, version: version ?? null })
+    await invoke<UpdateInfo>('install_update', { larpExe: state.config.paths.larpExe, approval })
   } catch (error) {
     setUpdateEditingLocked(false)
     state.updateProgress = undefined

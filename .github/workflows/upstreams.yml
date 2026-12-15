@@ -1,0 +1,19 @@
+name: 检查 VODKA 和 Kerosene 上游发布
+
+on:
+  schedule:
+    - cron: '7,17,27,37,47,57 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    if: github.repository == 'chendaleiQ/vodka' && github.ref == 'refs/heads/main'
+    # The called workflow restricts writes to its verified publish job.
+    permissions:
+      contents: write
+    uses: ./.github/workflows/integrated.yml
+    secrets:
+      OPENCODE_GO_API_KEY: ${{ secrets.OPENCODE_GO_API_KEY }}

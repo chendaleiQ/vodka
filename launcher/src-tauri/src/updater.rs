@@ -61,8 +61,30 @@ pub struct UpdateInfo {
     pub asset_size: Option<u64>,
     pub checksums_url: Option<String>,
     pub source: String,
-    #[serde(skip)]
     signed_sha256: Option<String>,
+}
+
+/// The review dialog can only narrow the choice made by fresh release metadata.
+/// Its fields never supply download URLs, sizes or digests to the installer.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UpdateApproval {
+    tag: String,
+    rollback: bool,
+    asset_size: u64,
+    signed_sha256: Option<String>,
+}
+
+impl UpdateApproval {
+    fn verify(&self, info: &UpdateInfo) -> Result<()> {
+        ensure!(
+            self.tag == format!("v{}", info.latest_version)
+                && Some(self.asset_size) == info.asset_size
+                && self.signed_sha256 == info.signed_sha256,
+            "The selected release changed or could not be verified. Check for updates and try again."
+        );
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -810,12 +832,19 @@ impl UpdateTarget<'_> {
 }
 
 /// Resolve and verify fresh release metadata again, never trusting URLs from the UI.
-pub fn install_and_restart(app: &AppHandle, base: &Path, core_exe: &Path, version: Option<&str>) -> Result<UpdateInfo> {
-    let info = match version {
-        Some(tag) => history::rollback(tag)?,
-        None => check()?,
+pub fn install_and_restart(
+    app: &AppHandle,
+    base: &Path,
+    core_exe: &Path,
+    approval: &UpdateApproval,
+) -> Result<UpdateInfo> {
+    let info = if approval.rollback {
+        history::rollback(&approval.tag)?
+    } else {
+        check()?
     };
-    if version.is_none() && !info.update_available {
+    approval.verify(&info)?;
+    if !approval.rollback && !info.update_available {
         bail!("VODKA v{} is already up to date", info.current_version);
     }
 
@@ -824,7 +853,7 @@ pub fn install_and_restart(app: &AppHandle, base: &Path, core_exe: &Path, versio
         base,
         current: &current_exe,
         selected: core_exe,
-        rollback: version.is_some(),
+        rollback: approval.rollback,
     };
     let install_dir = target.root()?;
 

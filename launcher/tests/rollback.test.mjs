@@ -14,7 +14,10 @@ const names = ['bindDialogKeys', 'confirmSection', 'resetActiveSettingsTab', 'dr
 const handlers = statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text))
 assert.equal(handlers.length, names.length)
 const script = new Script(launcherScript("const laterKey = 'vodka.updateLater'\n" + handlers.map(node => node.getText().replace(/^export /, '')).join('\n')), { filename: 'launcher:updater' })
-const releases = [{ latestVersion: '0.6.2', assetSize: 123 }, { latestVersion: '0.5.5' }]
+const releases = [
+  { latestVersion: '0.6.2', assetSize: 123, signedSha256: 'ab'.repeat(32) },
+  { latestVersion: '0.5.5', assetSize: 456, signedSha256: 'cd'.repeat(32) },
+]
 const core = 'F:\\fixture\\vodka.exe'
 
 function fixture(renderMenu = false) {
@@ -127,7 +130,7 @@ test('approval pins the selected tag across a concurrent latest check and waits 
   assert.equal(s.focus, dialog.cancel)
   dialog.next.click(2) // second half of double click is not confirmation
   assert.equal(dialog.open, true)
-  s.requests[0].resolve({ updateAvailable: true, latestVersion: '0.7.0' })
+  s.requests[0].resolve({ updateAvailable: true, latestVersion: '0.7.0', assetSize: 789, signedSha256: null })
   await latest
   dialog.picker.value = '0.6.2'
   for (const [key, repeat, suppressed] of [['Enter', true, true], [' ', true, true], ['Enter', false, false], ['Escape', true, false]]) {
@@ -137,7 +140,7 @@ test('approval pins the selected tag across a concurrent latest check and waits 
   }
   dialog.next.click(0) // keyboard approval
   assert.equal(s.updateInstalling, true)
-  await s.installUpdate()
+  await s.installUpdate(s.updateInfo)
   await s.showPreviousVersions()
   assert.equal(s.requests.length, 2)
   save.resolve()
@@ -145,7 +148,9 @@ test('approval pins the selected tag across a concurrent latest check and waits 
   assert.equal(s.requests.length, 3)
   const request = s.requests[2]
   assert.equal(request.command, 'install_update')
-  assert.equal(request.args.version, 'v0.5.5')
+  assert.deepEqual({ ...request.args.approval }, {
+    tag: 'v0.5.5', rollback: true, assetSize: 456, signedSha256: 'cd'.repeat(32),
+  })
   assert.equal(request.args.larpExe, core)
   assert.equal(s.updateInfo.latestVersion, '0.7.0')
   request.reject('fixture install failed')
@@ -153,9 +158,11 @@ test('approval pins the selected tag across a concurrent latest check and waits 
   assert.equal(s.updateInstalling, false)
   assert.equal(s.updateProgress, undefined)
   assert.deepEqual(s.notices, ['fixture install failed'])
-  const forward = s.installUpdate()
+  const forward = s.installUpdate(s.updateInfo)
   await tick()
-  assert.equal(s.requests[3].args.version, null)
+  assert.deepEqual({ ...s.requests[3].args.approval }, {
+    tag: 'v0.7.0', rollback: false, assetSize: 789, signedSha256: null,
+  })
   s.requests[3].resolve({})
   await forward
 })
@@ -217,7 +224,7 @@ test('a failed runner save cannot redirect a later update or unrelated write', a
   assert.equal(s.requests[2].args.config.paths.larpExe, core)
   s.requests[2].resolve()
   await unrelated
-  const update = s.installUpdate()
+  const update = s.installUpdate({ latestVersion: '0.7.0', assetSize: 789, signedSha256: null })
   await tick()
   assert.equal(s.requests[3].command, 'install_update')
   assert.equal(s.requests[3].args.larpExe, core)
@@ -233,7 +240,7 @@ test('rollback drains nested writes and ignores late path validation and stale p
   assert.equal(s.requests[0].command, 'check_path')
   const bindings = Promise.withResolvers()
   s.bindingsQueue = bindings.promise.then(() => { s.configQueue = pendingConfig.promise })
-  const install = s.installUpdate('v0.5.5')
+  const install = s.installUpdate(releases[1], true)
   assert.ok(s.regions.every(region => region.inert))
   bindings.resolve()
   await tick()
@@ -270,7 +277,7 @@ test('Simplified Chinese version picker localizes both confirmation steps and pr
   assert.equal(dialog.next.textContent, '安装并重启')
   dialog.next.click()
   await tick()
-  assert.equal(s.requests.at(-1).args.version, 'v0.5.5')
+  assert.equal(s.requests.at(-1).args.approval.tag, 'v0.5.5')
   s.requests.at(-1).resolve({})
   await tick()
 })
@@ -338,7 +345,7 @@ test('reset starts on cancel and needs explicit approval for the same section', 
 
 test('forward review guards double clicks, held keys, concurrent work and repeated approval', async () => {
   const s = fixture()
-  s.updateInfo = { latestVersion: '0.7.2', updateAvailable: true, notes: '## Changes\n- Fix a display issue' }
+  s.updateInfo = { latestVersion: '0.7.2', updateAvailable: true, assetSize: 123, signedSha256: null, notes: '## Changes\n- Fix a display issue' }
   s.tx = s.t
   assert.equal(s.releaseSummary(s.updateInfo), 'Fix a display issue')
   for (const lock of ['starting', 'runtimeBusy', 'modsBusy', 'setupBusy', 'updateInstalling', 'updateChecking']) {
@@ -370,7 +377,28 @@ test('forward review guards double clicks, held keys, concurrent work and repeat
   await tick()
   assert.equal(s.requests.length, 1)
   assert.equal(s.requests[0].command, 'install_update')
-  assert.equal(s.requests[0].args.version, null)
+  assert.deepEqual({ ...s.requests[0].args.approval }, {
+    tag: 'v0.7.2', rollback: false, assetSize: 123, signedSha256: null,
+  })
+  s.requests[0].resolve({})
+})
+
+test('forward approval uses the reviewed digest even if another check replaces the same tag', async () => {
+  const s = fixture(), save = Promise.withResolvers()
+  s.flushPendingWrites = () => save.promise
+  s.updateInfo = {
+    latestVersion: '1.0.6', updateAvailable: true, notes: 'Fix', source: 'Tencent Cloud',
+    assetSize: 123, signedSha256: 'ab'.repeat(32),
+  }
+  s.showUpdate()
+  s.updateInfo = { ...s.updateInfo, signedSha256: 'cd'.repeat(32) }
+  s.dialog.next.click()
+  s.updateInfo = { ...s.updateInfo, latestVersion: '1.0.7' }
+  save.resolve()
+  await tick()
+  assert.deepEqual({ ...s.requests[0].args.approval }, {
+    tag: 'v1.0.6', rollback: false, assetSize: 123, signedSha256: 'ab'.repeat(32),
+  })
   s.requests[0].resolve({})
 })
 

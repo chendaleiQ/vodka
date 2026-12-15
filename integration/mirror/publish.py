@@ -7,7 +7,9 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import sys
 
+ROOT = 'https://codex-reset.opentunnel.asia/vodka-updates'
 REPO = 'chendaleiQ/vodka'
 ASSETS = {'vodka-win64.zip': ('size', 'sha256'), 'VODKA-Setup.exe': ('setup_size', 'setup_sha256'),
           'SHA256SUMS.txt': (None, 'sums_sha256')}
@@ -59,6 +61,26 @@ def sign(doc, key):
     return line
 
 
+def probe(tag):
+    """Check the public signature and newest files before skipping a scheduled sync."""
+    require(TAG.fullmatch(tag), 'Invalid tag')
+    curl = ['curl', '-fsS', '--max-time', '12', '--max-filesize', '2097152']
+    envelope = json.loads(subprocess.check_output([*curl, ROOT + '/index.json']))
+    with tempfile.TemporaryDirectory() as work:
+        sig, data = Path(work) / 'signature', Path(work) / 'payload'
+        sig.write_bytes(bytes.fromhex(envelope['signature']))
+        data.write_bytes(envelope['payload'].encode())
+        subprocess.run(['openssl', 'pkeyutl', '-verify', '-rawin', '-pubin',
+                        '-inkey', Path(__file__).with_name('index.pub'), '-sigfile', sig,
+                        '-in', data], check=True)
+    doc = json.loads(envelope['payload'])
+    require(doc['schema'] == 1 and doc['releases'][0]['tag'] == tag, 'Mirror is behind')
+    for name in ASSETS:
+        status = subprocess.check_output(['curl', '-fsSI', '--max-time', '12', '-o', os.devnull,
+                                          '-w', '%{http_code}', f'{ROOT}/{tag}/{name}'])
+        require(status == b'200', 'Mirror asset unavailable')
+
+
 def upload(process, index, assets, directory):
     process.stdin.write(index)
     process.stdin.flush()
@@ -73,8 +95,15 @@ def upload(process, index, assets, directory):
         path = directory / tag / name
         if not path.is_file():
             path.parent.mkdir(exist_ok=True, parents=True)
-            subprocess.run(['gh', 'release', 'download', tag, '-R', REPO, '-p', name,
-                            '-D', str(path.parent)], check=True)
+            # A failed attempt cannot leave a partial archive for the next retry.
+            with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+                subprocess.run(['gh', 'release', 'download', tag, '-R', REPO, '-p', name,
+                                '-D', tmp], check=True)
+                candidate = Path(tmp) / name
+                require(candidate.stat().st_size == size and
+                        hashlib.sha256(candidate.read_bytes()).hexdigest() == expected,
+                        'Invalid GitHub download for ' + request)
+                candidate.replace(path)
         require(path.stat().st_size == size, 'Unexpected size for ' + request)
         data = path.read_bytes()
         require(hashlib.sha256(data).hexdigest() == expected, 'Digest mismatch for ' + request)
@@ -113,4 +142,7 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    if len(sys.argv) == 3 and sys.argv[1] == '--probe':
+        probe(sys.argv[2])
+    else:
+        main()

@@ -1,8 +1,19 @@
 name: VODKA + Kerosene
 
 on:
-  schedule:
-    - cron: '8-58/10 * * * *'
+  workflow_call:
+    secrets:
+      OPENCODE_GO_API_KEY:
+        required: false
+      # Provided by the protected job environment, never passed by the scheduler.
+      MIRROR_HOST:
+        required: false
+      MIRROR_KNOWN_HOSTS:
+        required: false
+      MIRROR_SIGNING_KEY:
+        required: false
+      MIRROR_SSH_KEY:
+        required: false
   workflow_dispatch:
     inputs:
       exercise_ai:
@@ -77,8 +88,7 @@ jobs:
           if gh release view "$TAG" --json isDraft,isPrerelease --jq '.isDraft == false and .isPrerelease == false' | grep -qx true; then
             echo "Already released $TAG"
             # A failed upload can be retried without rebuilding or re-tagging.
-            if ! curl -fsS --max-time 12 --max-filesize 2097152 https://codex-reset.opentunnel.asia/vodka-updates/index.json |
-                 jq -e --arg tag "$TAG" '(.payload | fromjson | .releases[0].tag) == $tag' >/dev/null; then
+            if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || ! python3 -I integration/mirror/publish.py --probe "$TAG"; then
               echo "repair=true" >> "$GITHUB_OUTPUT"
             fi
             exit 0
