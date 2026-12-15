@@ -18,7 +18,8 @@ BAKER = 'crates/larp-gpu/src/overlay/bake_chinese.py'
 ATLAS = 'crates/larp-gpu/src/overlay/chinese.bin'
 FONT_URL = ('https://raw.githubusercontent.com/google/fonts/'
             'a85815a42757630ce188fdad368c2dfc444d4773/ofl/notosanssc/NotoSansSC%5Bwght%5D.ttf')
-OUTPUTS = {ai_conflicts.PATCH, ai_locales.INI, ai_locales.CATALOG, ai_locales.NATIVE, ai_overlay.ZH,
+OUTPUTS = {ai_conflicts.PATCH, ai_locales.INI, ai_locales.CATALOG, ai_locales.NATIVE,
+           ai_locales.JAPANESE, ai_overlay.ZH,
            ai_overlay.PERF, ai_palette.OVERLAY, ATLAS, *ai_styles.FILES}
 
 

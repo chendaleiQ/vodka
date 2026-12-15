@@ -879,6 +879,8 @@ test('Simplified Chinese keeps error context, paths, hashes and recovery instruc
     ['bindings.ini line 12: invalid key: Unsupported key binding: KeyFoo', ['第 12 行', '不支持', 'KeyFoo']],
     ['Invalid value for Texture detail', [t('Texture detail'), '无效']],
     ['Incomplete bundled shader pack (12 missing). Restore shader-replace from the matching VODKA release.', ['缺少 12', 'shader-replace']],
+    ['Incomplete bundled shader pack (2 missing). Restore shader-replace from the matching VODKA release. Missing files: 2dc364df5d3278b8.compute.dxil, 2dc364df5d3278b8.compute.cbvs',
+      ['缺少 2 个文件', 'shader-replace', '缺失文件：2dc364df5d3278b8.compute.dxil, 2dc364df5d3278b8.compute.cbvs']],
     ['Unsupported shader file shader-replace/custom.bin. Extract the complete release manually.', ['不支持', 'shader-replace/custom.bin', '手动解压']],
     ['Orphaned shader file 0123456789abcdef.compute.cbvs', ['缺少对应的 DXIL', '0123456789abcdef.compute.cbvs']],
     ['Moving stale shader foo.dxil. Previous shaders retained in ' + previous, ['无法移动', 'foo.dxil', '已保存在', previous]],

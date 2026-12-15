@@ -261,6 +261,7 @@ const formatted: readonly [RegExp, string][] = [
   [/^Creating the shader cache directory: (.+)$/, '无法创建着色器缓存目录：$1'],
   [/^The configured shader-replace folder does not exist: (.+)\. Extract the full vodka-win64\.zip archive or fix Shader Replacements in Settings -> Advanced\.$/, '配置的替换着色器文件夹不存在：$1。请完整解压 vodka-win64.zip，或在「设置 → 高级」中更正替换着色器文件夹。'],
   [/^Incomplete bundled shader pack \((\d+) missing\)\. Restore shader-replace from the matching VODKA release\.$/, '内置着色器包不完整，缺少 $1 个文件。请从对应版本的 VODKA 安装包中恢复 shader-replace。'],
+  [/^Incomplete bundled shader pack \((\d+) missing\)\. Restore shader-replace from the matching VODKA release\. Missing files: (.+)$/, '内置着色器包不完整，缺少 $1 个文件。请从对应版本的 VODKA 安装包中恢复 shader-replace。缺失文件：$2'],
   [/^Retired shader file (.+) found\. Restore shader-replace from the matching release\.$/, '发现已停用的着色器文件 $1。请从对应版本的安装包中恢复 shader-replace。'],
   [/^One or more files differ from the bundled shader pack\. Restore the entire shader-replace folder from the matching release\.$/, '部分文件与内置着色器包不符。请从对应版本的安装包中恢复整个 shader-replace 文件夹。'],
   [/^Cannot verify the bundled shader pack \((.+)\)\. Restore the entire shader-replace folder from the matching release\.$/, '无法验证内置着色器包（$1）。请从对应版本的安装包中恢复整个 shader-replace 文件夹。'],

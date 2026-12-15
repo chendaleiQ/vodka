@@ -42,6 +42,13 @@ const formatted: readonly [RegExp, string][] = [
         self.assertCountEqual(calls, translations.keys())
         self.assertEqual(ai.adapt(self.root, self.kerosene, lambda *_: self.fail('duplicate request')), [])
 
+    def test_japanese_fork_labels_fill_only_missing_keys_without_ai(self):
+        self.write('launcher/src/locales/fr.ts', 'export default {"Play":"Jouer"}')
+        self.write(ai.JAPANESE, 'export default {"Play":"プレイ","Bind Delete key":"設定済み"}')
+        self.check({}, [ai.JAPANESE])
+        result = ai._catalog(ai._read(self.root / ai.JAPANESE))
+        self.assertEqual(result, ai.JA_EXTRAS | {'Play': 'プレイ', 'Bind Delete key': '設定済み'})
+
     def test_nested_settings_pages_are_checked_after_the_launcher_split(self):
         self.write('launcher/src/pages/settings/rows.ts', "tx('Reset this setting')")
         self.write('launcher/src/pages/saves.ts', "t('Restore a backup')")

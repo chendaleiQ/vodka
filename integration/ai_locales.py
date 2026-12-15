@@ -13,6 +13,15 @@ _zh = runpy.run_path(str(Path(__file__).with_name('kerosene-zh.py')))
 entries, text_key, FORMAT = (_zh[name] for name in ('entries', 'text_key', 'FORMAT'))
 INI = 'integration/kerosene-zh.ini'
 CATALOG = 'launcher/src/locales/zh-CN.ts'
+# Japanese first shipped after the fork added Delete binding and the signed mirror.
+JAPANESE = 'launcher/src/locales/ja.ts'
+JA_EXTRAS = {
+    'Delete clears this binding.': 'Delete キーでこの割り当てを解除します。',
+    'Bind Delete key': 'Delete キーを割り当てる',
+    'Tencent Cloud': 'Tencent Cloud',
+    'Check for updates (Tencent Cloud → GitHub)': '更新を確認 (Tencent Cloud → GitHub)',
+    'VODKA v{0} — check for updates (Tencent Cloud → GitHub)': 'VODKA v{0} — 更新を確認 (Tencent Cloud → GitHub)',
+}
 NATIVE = 'launcher/src/locales/zh-CN/native.ts'
 CONTROL = re.compile(r'[\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069]')
 TOKENS = re.compile(r'\{\d+\}|</?[a-zA-Z]+>')
@@ -256,6 +265,11 @@ def adapt(root: Path, kerosene: Path, translate) -> list[str]:
     before = {name: _read(root / name) for name in (INI, CATALOG, NATIVE)}
     after = {INI: _kerosene(before[INI], kerosene.resolve(), translate)}
     after[CATALOG], after[NATIVE] = _launcher(root, before[CATALOG], before[NATIVE], translate)
+    if (root / JAPANESE).is_file():
+        before[JAPANESE] = data = _read(root / JAPANESE)
+        existing = _catalog(data)
+        rows = [f'  {_quote(k)}: {_quote(v)},' for k, v in JA_EXTRAS.items() if k not in existing]
+        after[JAPANESE] = _insert(data, 'export default {', rows)
     changed = [name for name in after if after[name] != before[name]]
     for name in changed:
         (root / name).write_bytes(after[name].encode())

@@ -616,6 +616,29 @@ mod sampler {
         }
     }
 
+    // Keep the upstream Frame Warp state machine and its tests language independent.
+    // Translate its completed rows only when rendering the Chinese panel.
+    fn chinese_warp_value(label: &str, value: String) -> String {
+        if label == "warp gpu" {
+            return value.replace(" deg", " 度");
+        }
+        if label != "frame warp" {
+            return value;
+        }
+        match value.as_str() {
+            "no latewarp DLL" => "缺少 latewarp DLL",
+            "NGX failed" => "NGX 启动失败",
+            "off with FG (env)" => "帧生成时已禁用",
+            "FG unsupported" => "不兼容帧生成",
+            "field refused" => "变换场被拒绝",
+            "off: stretched" => "拉伸时已关闭",
+            "calibrating mouse" => "正在校准鼠标",
+            "calibrating" => "正在校准",
+            "Reflex 2 ready" => "Reflex 2 已就绪",
+            _ => return value,
+        }.into()
+    }
+
     fn pool_name(pool: Pool) -> &'static str {
         if !zh() {
             return pool.name();
@@ -889,6 +912,7 @@ mod sampler {
             // Reflex 2 Frame Warp metrics (only shown in the expanded panel when enabled).
             if let Some(fw) = crate::framewarp::overlay_stats() {
                 for (label, value, tone) in framewarp_rows(fw) {
+                    let value = if zh() { chinese_warp_value(label, value) } else { value };
                     rows.push(line(label, value, tone));
                 }
             }
@@ -910,22 +934,21 @@ mod sampler {
     fn framewarp_rows(fw: crate::framewarp::OverlayStats) -> Vec<(&'static str, String, Tone)> {
         let mut out = Vec::with_capacity(2);
         if fw.missing_dll {
-            out.push(("frame warp", (if zh() { "缺少 latewarp DLL" } else { "no latewarp DLL" }).into(), Tone::Fixed));
+            out.push(("frame warp", "no latewarp DLL".into(), Tone::Fixed));
             return out;
         }
         if !fw.trusted {
-            out.push(("frame warp", (if zh() { "正在校准" } else { "calibrating" }).into(), Tone::Dim));
+            out.push(("frame warp", "calibrating".into(), Tone::Dim));
             return out;
         }
         if fw.backend == 0 && fw.warped_frames == 0 {
-            out.push(("frame warp", (if zh() { "Reflex 2 已就绪" } else { "Reflex 2 ready" }).into(), Tone::Dim));
+            out.push(("frame warp", "Reflex 2 ready".into(), Tone::Dim));
             return out;
         }
         out.push(("frame warp", "Reflex 2".into(), Tone::Rgb(super::super::ok_rgb())));
         out.push(("input age", format!("{:.1} ms", fw.age_ms), Tone::Value));
         let gpu_ms = fw.gpu_us as f64 / 1000.0;
-        let unit = if zh() { "度" } else { "deg" };
-        out.push(("warp gpu", format!("{gpu_ms:.2} ms  {:.1} {unit}", fw.warp_deg), Tone::Value));
+        out.push(("warp gpu", format!("{gpu_ms:.2} ms  {:.1} deg", fw.warp_deg), Tone::Value));
         out
     }
 
@@ -975,6 +998,20 @@ mod sampler {
                 perf::toggle();
             }
             assert_eq!(Size::of(toggles()), Size::Off);
+        }
+
+        #[test]
+        fn localized_warp_rows_fit_and_preserve_unknown_states() {
+            for state in [
+                "no latewarp DLL", "NGX failed", "off with FG (env)", "FG unsupported",
+                "field refused", "off: stretched", "calibrating mouse", "Reflex 2 ready",
+            ] {
+                let value = chinese_warp_value("frame warp", state.into());
+                assert_ne!(value, state);
+                assert!(text_columns(chinese_label("frame warp")) + text_columns(&value) < COLUMNS);
+            }
+            assert_eq!(chinese_warp_value("warp gpu", "1.20 ms  3.4 deg".into()), "1.20 ms  3.4 度");
+            assert_eq!(chinese_warp_value("frame warp", "future".into()), "future");
         }
 
         #[test]
@@ -1067,7 +1104,7 @@ mod sampler {
             for stats in cases {
                 for (label, value, _) in framewarp_rows(stats) {
                     assert!(
-                        text_columns(label) + 1 + text_columns(&value) <= COLUMNS,
+                        label.len() + 1 + value.len() <= COLUMNS as usize,
                         "row too wide: '{label}' + '{value}' > {COLUMNS}"
                     );
                 }

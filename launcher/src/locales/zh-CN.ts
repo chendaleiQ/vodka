@@ -443,7 +443,7 @@ export default {
   "Changes how DLSS rebuilds the image. Leave on Auto if unsure.": "更改 DLSS 重建画面的方式。不确定时请选「自动」。",
   "Changes save automatically": "更改会自动保存",
   "Changes the language of the VODKA launcher interface.": "更改 VODKA 启动器界面的显示语言。",
-  "Changes the launcher interface only.": "更改启动器和游戏内面板的显示语言，不影响游戏字幕。",
+  "Changes the launcher interface only.": "仅更改启动器的显示语言。",
   "Character wheel / radar zoom.": "角色轮盘或雷达缩放。",
   "Check for updates": "检查更新",
   "Tencent Cloud": "腾讯云",

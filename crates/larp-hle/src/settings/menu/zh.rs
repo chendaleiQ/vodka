@@ -192,6 +192,7 @@ pub(super) fn choice(raw: &str) -> &str {
     match raw {
         "off" | "false" | "no" => "关闭",
         "on" | "true" | "yes" => "开启",
+        "launcher" => "跟随启动器",
         "boost" => "增强",
         "auto" => "自动",
         "low" => "低",
