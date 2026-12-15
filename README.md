@@ -14,7 +14,7 @@
 
 从整合版 1.0.0 至 1.0.3 升级时，新启动器会自动补齐旧更新器跳过的着色器绑定文件。首次运行可能重新编译，请保留缓存。使用自定义着色器、安装目录不可写或提示缺文件时，请关闭游戏和启动器，运行完整安装包。
 
-本仓库每 10 分钟检查两个上游的 GitHub 正式发布，包含被上游标记为正式发布的 Kerosene alpha。普通提交、未发布的标签和预发布版不触发打包。仅在构建前按需用 Muse Ember 1.1 补译、适配界面和处理部分冲突，安装后无需 AI 账号。冲突未解决或测试失败时保留上一个可用版本。安装包不含游戏和存档。当前组件版本、构建方式、许可及验证范围见 [整合说明](integration/README.md)。特别致谢 KLVS and Z-ROX。下方保留上游 VODKA 说明，其中的镜像、Linux 包及旧版回退范围只适用于原版。
+本仓库计划每 10 分钟检查两个上游的 GitHub 正式发布，包含被上游标记为正式发布的 Kerosene alpha。普通提交、未发布的标签和预发布版不触发打包。仅在构建前按需用 Muse Ember 1.1 补译、适配界面和处理部分冲突，安装后无需 AI 账号。冲突未解决或测试失败时保留上一个可用版本。安装包不含游戏和存档。当前组件版本、构建方式、许可及验证范围见 [整合说明](integration/README.md)。特别致谢 KLVS and Z-ROX。下方保留上游 VODKA 说明，其中的镜像、Linux 包及旧版回退范围只适用于原版。
 
 ---
 
@@ -70,7 +70,7 @@ First-person FOV requires the supported 1.0.2.1 game executable. Open **Settings
 
 ### Linux launcher
 
-For releases with `vodka-linux-x86_64.tar.gz`, extract the archive on a Linux filesystem and run `./vodka-launcher` from the extracted `vodka` directory. The desktop launcher uses Python 3.10+ and Tk. It can check your setup, prepare shaders and launch the Windows runtime through Proton with umu or an initialized Wine prefix. The Windows portable ZIP also includes the command-line helpers. See the [Linux guide](linux/README.md) for dependencies and known limitations. Linux support is experimental.
+Windows and Linux use the same Tauri launcher. On Linux, install GTK 3 and WebKitGTK 4.1, extract `vodka-linux-x86_64.tar.gz` on a Linux filesystem and run `./vodka-launcher` inside the extracted `vodka` directory. In **System**, choose Proton with umu or an initialized Wine prefix for the Windows runtime, then select **Check setup**. Linux support is experimental. See the [Linux guide](linux/README.md) for dependencies, manual updates and command-line helpers.
 
 ### Command line
 

@@ -5,6 +5,8 @@ const messages: Record<string, string> = {
   'Another installation or update is already in progress': '已有安装或更新任务正在进行。',
   'Stop VODKA before installing an update': '请先停止 VODKA，再安装更新。',
   'Runtime installation is in progress': '正在安装运行库。',
+  'Cannot install Neural Rendering into a linked directory': '不能将神经渲染组件安装到链接指向的文件夹。',
+  'Neural Rendering requires separate runtime directories': '神经渲染组件需要单独的运行库文件夹。',
   'An installation is already in progress': '已有安装任务正在进行。',
   'Stop the current LARP operation before installing runtimes': '请先停止当前操作，再安装运行库。',
   'Unknown link': '无法识别的链接',
@@ -54,6 +56,10 @@ const messages: Record<string, string> = {
   'Could not determine VODKA install directory': '无法确定 VODKA 的安装目录。',
   'Locating current launcher executable': '找不到当前的启动器程序',
   'Reopening downloaded update archive': '无法重新打开下载的更新包',
+  'Release is missing shader-replace': '更新包缺少 shader-replace 文件夹。',
+  'Missing shader name': '着色器文件缺少名称。',
+  'Linked nvidia-od directory': 'nvidia-od 文件夹是链接，无法安全更新。',
+  'Invalid nvidia-od directory': 'nvidia-od 文件夹无效。',
   'Choose a stable integrated release such as v1.0.0': '请选择整合版的稳定版本，例如 v1.0.0。',
   'Choose an older integrated VODKA release': '请选择更早的 VODKA 整合版。',
   'Unexpected release host': '版本信息来源与预期不符。',
@@ -214,6 +220,10 @@ const formatted: readonly [RegExp, string][] = [
   [/^Invalid bundled plugin: (.+)$/, '内置插件无效：$1'],
   [/^Missing or empty integrated release file: (.+)$/, '整合版文件缺失或为空：$1'],
   [/^Duplicate release entry (.+)$/, '更新包中存在重复文件：$1'],
+  [/^Unsupported shader file (.+)\. Extract the complete release manually\.$/, '不支持的着色器文件：$1。请手动解压完整的发布包。'],
+  [/^Invalid shader file (.+)$/, '着色器文件无效：$1'],
+  [/^Orphaned shader file (.+)$/, '着色器文件缺少对应的 DXIL 文件：$1'],
+  [/^Moving stale shader (.+)$/, '无法移动旧版着色器文件：$1'],
   [/^Archive member (.+) exceed(?:s|ed) size limit$/, '压缩包中的文件超过大小限制：$1'],
   [/^Empty executable in update: (.+)$/, '更新包中的可执行文件为空：$1'],
   [/^Refusing to replace a linked path: (.+)$/, '无法替换链接指向的路径：$1'],
@@ -250,6 +260,9 @@ const formatted: readonly [RegExp, string][] = [
   [/^Creating the shader cache directory: (.+)$/, '无法创建着色器缓存目录：$1'],
   [/^The configured shader-replace folder does not exist: (.+)\. Extract the full vodka-win64\.zip archive or fix Shader Replacements in Settings -> Advanced\.$/, '配置的替换着色器文件夹不存在：$1。请完整解压 vodka-win64.zip，或在「设置 → 高级」中更正替换着色器文件夹。'],
   [/^Incomplete bundled shader pack \((\d+) missing\)\. Restore shader-replace from the matching VODKA release\.$/, '内置着色器包不完整，缺少 $1 个文件。请从对应版本的 VODKA 安装包中恢复 shader-replace。'],
+  [/^Retired shader file (.+) found\. Restore shader-replace from the matching release\.$/, '发现已停用的着色器文件 $1。请从对应版本的安装包中恢复 shader-replace。'],
+  [/^One or more files differ from the bundled shader pack\. Restore the entire shader-replace folder from the matching release\.$/, '部分文件与内置着色器包不符。请从对应版本的安装包中恢复整个 shader-replace 文件夹。'],
+  [/^Cannot verify the bundled shader pack \((.+)\)\. Restore the entire shader-replace folder from the matching release\.$/, '无法验证内置着色器包（$1）。请从对应版本的安装包中恢复整个 shader-replace 文件夹。'],
   [/^Removing foreign shader file (.+)$/, '无法移除外来着色器文件：$1'],
   [/^Nothing to apply for (.+)$/, '$1 没有需要应用的更改。'],
   [/^GPU failure \((0x[\da-f]+)\)\. Check the driver and see launcher\.log for details\.$/i, '显卡发生错误（$1）。请检查显卡驱动，详情见 launcher.log。'],
@@ -326,6 +339,8 @@ function message(text: string, t: (key: string) => string): string | undefined {
 // The native IPC reply uses ": " between error contexts. Only consume known
 // contexts, leaving drive letters, URLs and arbitrary diagnostics untouched.
 function translateLine(line: string, t: (key: string) => string): string | undefined {
+  const kept = /^(.+)\. Previous shaders retained in (.+)$/.exec(line)
+  if (kept) return (translateLine(kept[1], t) ?? kept[1]) + '。旧版着色器已保存在 ' + kept[2]
   const restore = /^(.+)\. Could not restore all files: (.+)\. Backups retained in (.+)$/.exec(line)
   if (restore) return (message(restore[1], t) ?? restore[1]) + '。部分文件未能恢复：' + restore[2] + '。备份保留在 ' + restore[3]
   let prefix = ''

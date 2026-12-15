@@ -1,8 +1,8 @@
 diff --git a/src/core.h b/src/core.h
-index cf2d59f..ab7b6b2 100644
+index 6490a6e..4ab5103 100644
 --- a/src/core.h
 +++ b/src/core.h
-@@ -222,6 +222,7 @@ struct Item {
+@@ -232,6 +232,7 @@ struct Item {
      Badge badge = Badge::None;
      std::function<std::string()> value;  // optional right-hand text (Action/Info/Link)
      std::function<void()> onRight;       // optional second action, on one press of Right (woxa99, #20): Saved NPCs
@@ -10,15 +10,15 @@ index cf2d59f..ab7b6b2 100644
      std::string rightHint;               // what it does, for the footer ("Save Here")
      bool wrap = true;                    // List: past the last option back to the first (noWrap(): stops at the ends)
      std::function<void()> enter;         // List: on select (Enter / A), as opposed to fn after each change (Gamen0ut, #55)
-@@ -230,6 +231,7 @@ struct Item {
-     bool quiet = false;                  // Remember Options sets the value back without running fn (quietRestore())
+@@ -241,6 +242,7 @@ struct Item {
+     bool rawOpts = false;                // a List's options are shown as written, not translated (keyNames(): key names)
      const char* newIn = nullptr;         // NEW tag (markNew()): shown while Kerosene is this version, until you've seen it
      const char* rememberAs = nullptr;    // Remember Options keeps it under this page's name (rememberUnder(): a row moved off it)
 +    bool requireConfirm = false;
      bool adjustable() const { return type == Type::Toggle || type == Type::Int || type == Type::Float || type == Type::List; }
  };
 
-@@ -247,6 +249,7 @@ struct Menu {
+@@ -257,6 +259,7 @@ struct Menu {
                                           // another, 0.11.0's reorganized menu: the values saved before still come back)
 
      Menu& action(std::string label, std::string desc, std::function<void()> fn);
@@ -26,7 +26,7 @@ index cf2d59f..ab7b6b2 100644
      Menu& toggle(std::string label, bool* v, std::string desc, std::function<void()> onChange = {});
      Menu& integer(std::string label, int* v, int mn, int mx, int step, const char* fmt, std::string desc,
                    std::function<void()> onChange = {});
-@@ -260,6 +263,7 @@ struct Menu {
+@@ -270,6 +273,7 @@ struct Menu {
      Menu& na();                        // marks the last item unavailable (N/A badge, does nothing)
      Menu& val(std::function<std::string()> v);  // right-hand text for the last item
      Menu& right(std::function<void()> fn, std::string hint = "Action");  // a second action for the last item, on Right
@@ -34,7 +34,7 @@ index cf2d59f..ab7b6b2 100644
      Menu& noWrap();                              // the last item (a list) stops at its first and last option
      Menu& onEnter(std::function<void()> fn);     // the last item (a list): run fn on select, not on each change
      Menu& noSave();                              // the last item isn't remembered between sessions (Remember Options)
-@@ -322,14 +326,31 @@ struct PanelLook {
+@@ -334,14 +338,31 @@ struct PanelLook {
      float titleH, crumbH, rowH, padX, footerRowH, textTitle, textRow, textDesc, textSmall, textFooter;
  };
  const PanelLook& panelLook();
@@ -67,7 +67,7 @@ index cf2d59f..ab7b6b2 100644
      bool showLogo = true;
      bool snow = false;          // Christmas (and themes with snow=1): falling snow in the banner (0.11.1: off by default)
      float textNudge = 0.0f;
-@@ -350,7 +371,7 @@ extern Settings settings;
+@@ -362,7 +383,7 @@ extern Settings settings;
  // F7 and F8 itself, and F5 / F8 / F4 / F11 / F12 under larp, which uses F6, F7, F9 and F10 (GIMZZY's build F2 too). A key
  // the emulator uses can't be a hotkey; an automatic key that one you picked has moves to a spare one.
  // Vodka uses F5-F10 (and is told apart from larp by vodka.exe, or vodka-launcher.exe beside an older larp.exe), so
@@ -76,7 +76,7 @@ index cf2d59f..ab7b6b2 100644
  // MiniXS (MiniXS.exe, a fork of larp with its mods in %LOCALAPPDATA%\larp\mods) runs as larp, with larp's keys; it
  // also uses F1 (its menu, with F10) and F3 (its performance panel), so those can't be hotkeys there either.
  // Waypoint, UndoTeleport, AutoDrive: 0.11.0 (akarakalp's #92, #94), no automatic key. VehicleJump: 0.11.0 (Gamen0ut's
-@@ -384,7 +405,7 @@ const char* layerName();                    // "VIctory", "darner", "larp (CNF)"
+@@ -396,7 +417,7 @@ const char* layerName();                    // "VIctory", "darner", "larp (CNF)"
  // together go to it too, as kPadCaptured | their bits (B alone, pressed and let go, cancels).
  void captureKey(std::function<void(int)> done);
  bool capturingKey();
@@ -99,10 +99,10 @@ index b56661d..10cdddf 100644
              m.toggle(util::fmt(i18n::tr("Lock %s's Profile").c_str(), w), &g[who].lock,
                       util::fmt(i18n::tr("Keeps %s's profile and score where they are now (or where you set them here) whatever you "
 diff --git a/src/i18n.cpp b/src/i18n.cpp
-index 095402e..86aad26 100644
+index fd8759a..44464e6 100644
 --- a/src/i18n.cpp
 +++ b/src/i18n.cpp
-@@ -199,7 +199,13 @@ std::string heading(std::string_view source) {
+@@ -201,7 +201,13 @@ std::string heading(std::string_view source) {
 
  std::string tr(std::string_view source) {
      if (source.empty()) return {};
@@ -149,10 +149,10 @@ index c29fe22..38263c7 100644
          g_waitRow = -1;
          if (index >= 0 && !valid(index)) return ui::refresh();  // deleted meanwhile
 diff --git a/src/lab.cpp b/src/lab.cpp
-index f552b45..55e7ef9 100644
+index 24b75e0..0bddb66 100644
 --- a/src/lab.cpp
 +++ b/src/lab.cpp
-@@ -910,9 +910,6 @@ void run(const std::vector<std::string>& lines) {
+@@ -946,9 +946,6 @@ void run(const std::vector<std::string>& lines) {
                  WAIT(0);
                  util::log("lab: money after SET %d: me %d base %d", v, int(PED::GET_PED_MONEY(me)), int(PED::GET_PED_MONEY(base)));
              }
@@ -163,7 +163,7 @@ index f552b45..55e7ef9 100644
              // wallet: log the story wallet as the inventory natives report it (item 7C407083), to compare with your on-screen cash
              // wallet add N | wallet set N: change it through the game's own inventory code (wallet.cpp), then log both reads
 diff --git a/src/main.cpp b/src/main.cpp
-index f5c38fb..be7e93c 100644
+index 8466b82..72d2efc 100644
 --- a/src/main.cpp
 +++ b/src/main.cpp
 @@ -121,8 +121,9 @@ void buildMenus() {
@@ -178,15 +178,15 @@ index f5c38fb..be7e93c 100644
              .link("Weapons", weaponsM, "Every weapon by name, loadouts, infinite ammo, explosive rounds and gun modes.")
              .link("Vehicle", vehicleM, "Repair and flip, Auto Drive, Vehicle Modifications (paint, presets, a police siren, nitrous), performance, "
                    "Grip, Vehicle Jump, fuel and keys, the speedometer.")
-@@ -234,7 +235,6 @@ void uiMain() {
+@@ -235,7 +236,6 @@ void uiMain() {
              PERF("relation::tick", relation::tick(now));
              PERF("heat::tick", heat::tick(now));
              PERF("remember::tick", remember::tick(now));
 -            PERF("updates::tick", updates::tick(now));
              PERF("weapons::tick", weapons::tick(now));
+             PERF("aimassist::tick", aimassist::tick(now));  // Aim Assist (0.12.1, selebate's #29): after the menu read this frame's keys
              PERF("vehicles::tick", vehicles::tick(now));
-             PERF("wardrobe::tick", wardrobe::tick(now));
-@@ -253,7 +253,6 @@ void uiMain() {
+@@ -255,7 +255,6 @@ void uiMain() {
              PERF("animals::tick", animals::tick(now));
              PERF("freecam::tick", freecam::tick(now, dt));
              PERF("spooner::tick", spooner::tick(now, dt));  // Spooner (0.12.0, Kyuhl's #106): after the freecam
@@ -194,7 +194,7 @@ index f5c38fb..be7e93c 100644
              PERF("selftest::tick", selftest::tick(now));
              PERF("lab::tick", lab::tick(now));
              PERF("bodyshape::tick", bodyshape::tick(now));
-@@ -289,7 +288,6 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
+@@ -293,7 +292,6 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
          pads::shutdown();         // the game gets every pad button back; the HID reader ends (no natives)
          bodyshape::shutdown(reserved != nullptr);  // our pose callbacks off, once no game thread is inside them (no natives)
          spooner::shutdown();      // the game window's messages stop coming to this DLL (no natives)
@@ -203,7 +203,7 @@ index f5c38fb..be7e93c 100644
          scriptUnregister(module);
          instance::release();      // a copy that waits can take the game over (no natives)
 diff --git a/src/pads.cpp b/src/pads.cpp
-index 9538385..d351e37 100644
+index cd16cce..4bd88f8 100644
 --- a/src/pads.cpp
 +++ b/src/pads.cpp
 @@ -821,7 +821,7 @@ bool hookReadingKeys(void** vtbl) {
@@ -216,10 +216,10 @@ index 9538385..d351e37 100644
      const int menu = ui::hotkey(ui::Hotkey::Menu);
      if (menu > 0 && menu < 256) bits[menu >> 3] |= BYTE(1 << (menu & 7));
 diff --git a/src/player.cpp b/src/player.cpp
-index 7451f59..29fd2e0 100644
+index 1b89794..f815849 100644
 --- a/src/player.cpp
 +++ b/src/player.cpp
-@@ -890,9 +890,8 @@ int buildMenu(int wardrobeM, int modelChangerM, int animsM) {
+@@ -1066,9 +1066,8 @@ int buildMenu(int wardrobeM, int modelChangerM, int animsM) {
      const int heatM = ui::create("Heat", "heat");
      const int abilitiesM = ui::create("Health & Abilities", "player_abilities");
      const int movementM = ui::create("Movement", "player_movement");
@@ -230,7 +230,7 @@ index 7451f59..29fd2e0 100644
      ui::get(heatM).newIn = "0.11.0";  // NEW on the Heat link until it's opened
      ui::get(heatM).remember = false;  // a heat doesn't outlive the session: its switches never come back (Remember Options)
      const int criminalM = criminal::buildMenu();
-@@ -913,8 +912,6 @@ int buildMenu(int wardrobeM, int modelChangerM, int animsM) {
+@@ -1089,8 +1088,6 @@ int buildMenu(int wardrobeM, int modelChangerM, int animsM) {
                "your Saved NPCs and looks.")
          .link("Animations", animsM, "Every scenario animation in the game (dance, smoke, sit, lean, phone, workout...), on you or "
                "the peds around you.")
@@ -239,8 +239,8 @@ index 7451f59..29fd2e0 100644
          .link("Cash & Bank", cashM, "Your wallet and your BuckMe bank balance: see them, add to them, set the wallet.")
          .link("Jason & Lucia", storyM, "Their Criminal Profile, their Training Levels and fitness, their Relationship, and "
                "bringing the other one to you.");
-@@ -958,8 +955,6 @@ int buildMenu(int wardrobeM, int modelChangerM, int animsM) {
-         .markNew("0.11.0")
+@@ -1145,8 +1142,6 @@ int buildMenu(int wardrobeM, int modelChangerM, int animsM) {
+         .markNew("0.12.1")
          .toggle("Freeze Player", &S.freeze, "Locks your character in place.", changed(&State::freeze))
          .noSave();  // never frozen by itself at a game start (Remember Options)
 -    // ---- First Person ----
@@ -249,7 +249,7 @@ index 7451f59..29fd2e0 100644
      const int trainingM = trainingMenu::buildMenu();
      ui::get(storyM)
 diff --git a/src/reset.cpp b/src/reset.cpp
-index 2cbaa10..1a40b94 100644
+index 88432e5..0f478b9 100644
 --- a/src/reset.cpp
 +++ b/src/reset.cpp
 @@ -62,7 +62,6 @@ void effectsOff() {
@@ -261,7 +261,7 @@ index 2cbaa10..1a40b94 100644
      world::reset();
      sandbox::reset();
 diff --git a/src/settings.cpp b/src/settings.cpp
-index 2076c7e..a413fed 100644
+index 0a0ea51..81f8488 100644
 --- a/src/settings.cpp
 +++ b/src/settings.cpp
 @@ -2,6 +2,7 @@
@@ -413,7 +413,7 @@ index 2076c7e..a413fed 100644
              player::reset();
              world::reset();
              sandbox::reset();
-@@ -455,13 +445,12 @@ int buildMenu() {
+@@ -456,13 +446,12 @@ int buildMenu() {
      ui::get(id)
          .link("Appearance", appearanceM, "Position, size, colours and themes, the banner, snow, key hints, the heading font.")
          .list("Language", &g_languageChoice, i18n::languages(), "Saved to settings.ini; reload the plugin for the new language to take effect.", [] {
@@ -429,7 +429,7 @@ index 2076c7e..a413fed 100644
          .link("Key Bindings", bindM, "Any key, a combination such as Alt+E, or two pad buttons run any row of the menu with "
                "the menu closed: Speed Boost, God Mode, a list's next option, a page to open. Add Binding, go to the row, "
                "press Enter, then the key.")
-@@ -500,7 +489,6 @@ int buildMenu() {
+@@ -501,7 +490,6 @@ int buildMenu() {
              freecam::setActive(false);
              noclip::off();
              spooner::off();
@@ -437,15 +437,15 @@ index 2076c7e..a413fed 100644
              player::reset();
              world::reset();
              sandbox::reset();
-@@ -522,6 +510,7 @@ int buildMenu() {
-     ui::get(keysM).rebuild = [](ui::Menu& m) {
+@@ -528,6 +516,7 @@ int buildMenu() {
+         ui::Menu& m = ui::get(keysM);
          for (int i = 0; i < int(ui::Hotkey::Count); ++i) {
              const ui::Hotkey h = ui::Hotkey(i);
 +            if (h == ui::Hotkey::FirstPerson) continue;
              if (h == ui::Hotkey::ReloadPlugins) {  // ViceHook's own key (0.11.0)
                  m.action(ui::hotkeyLabel(h),
                           "ViceHook's key that unloads every plugin and loads them again (Insert until you change it; kept "
-@@ -548,18 +537,11 @@ int buildMenu() {
+@@ -554,18 +543,11 @@ int buildMenu() {
                  m.markNew("0.11.0");
              if (h == ui::Hotkey::Spooner) m.markNew("0.12.0");  // Kyuhl's #106
          }
@@ -467,51 +467,29 @@ index 2076c7e..a413fed 100644
              })
              .info("Pad", "Every hotkey can have a pad combo: on its row, hold one pad button and press another (Xbox, PlayStation "
 diff --git a/src/spooner.cpp b/src/spooner.cpp
-index 8e0f4db..9286ea8 100644
+index 14c373e..3da7f5a 100644
 --- a/src/spooner.cpp
 +++ b/src/spooner.cpp
-@@ -285,7 +285,8 @@ void loadLists() {
-         it.key = f.size() > 2 && isHexKey(util::trim(f[2])) ? keyFrom(util::trim(f[2])) : util::modelKey(it.name);
-         if (it.name.empty() || !it.key) continue;
-         g_objNames.emplace(it.key, it.name);
--        catOf(g_groups[kObject], util::trim(f[0])).items.push_back(it);
-+        const std::string group = util::trim(f[0]);
-+        catOf(g_groups[kObject], i18n::name("category", group, group)).items.push_back(it);
-     }
-     const models::Kind kinds[2] = {models::VEHICLES, models::PEDS};
-     for (int k = 0; k < 2; ++k) {
-@@ -403,7 +404,11 @@ void makeKeyOpts() {
-     add(VK_OEM_1, ";"); add(VK_OEM_PLUS, "="); add(VK_OEM_COMMA, ","); add(VK_OEM_MINUS, "-"); add(VK_OEM_PERIOD, ".");
-     add(VK_OEM_2, "/"); add(VK_OEM_3, "`"); add(VK_OEM_4, "["); add(VK_OEM_5, "\\"); add(VK_OEM_6, "]"); add(VK_OEM_7, "'");
-     add(VK_PAUSE, "Pause");
--    for (const KeyOpt& k : g_keyOpts) g_keyOptNames.push_back(k.name);
-+    // Display strings are separate from the stable key names saved by savePrefs.
-+    for (const KeyOpt& k : g_keyOpts) {
-+        if (i18n::language() == "zh-CN" && k.vk == VK_DOWN) g_keyOptNames.emplace_back("下");
-+        else g_keyOptNames.push_back(k.name);
-+    }
- }
- int keyOptIndex(int vk) {
-     for (size_t i = 0; i < g_keyOpts.size(); ++i)
-@@ -462,7 +467,7 @@ bool keyHeld(int vk) {
+@@ -464,7 +464,7 @@ bool keyHeld(int vk) {
  }
  bool g_keysOff = false;  // typing in a text box, or capturing a hotkey
  bool held(Act a) { const int vk = vkOf(a); return vk && !g_keysOff && keyHeld(vk); }
 -std::string keyOf(Act a) { const int vk = vkOf(a); return vk ? g_keyOpts[size_t(g_bindIdx[a])].name : "(none)"; }
-+std::string keyOf(Act a) { const int vk = vkOf(a); return i18n::tr(vk ? g_keyOptNames[size_t(g_bindIdx[a])] : "(none)"); }
++std::string keyOf(Act a) { const int vk = vkOf(a); return vk ? g_keyOpts[size_t(g_bindIdx[a])].name : i18n::tr("(none)"); }
  std::string modeKey() { return ui::keyName(ui::hotkey(ui::Hotkey::Spooner)); }
  bool g_actWas[aCount];
  bool pressedAct(Act a) {  // the moment its key goes down
-@@ -1208,7 +1213,7 @@ struct Browser {
+@@ -1210,7 +1210,8 @@ struct Browser {
      int wheel = 0;         // the mouse wheel, while it's open
      double deleteAt = 0;   // View on the pad: the first press of two
  } g_br;
 -constexpr int kBrowserRows = 12;
++std::string catName(const std::string& c);
 +int g_browserRows = 12;  // recalculated on resize after measuring the footer
  std::string lower(const std::string& s) {
      std::string o = s;
      for (char& ch : o) ch = char(std::tolower(static_cast<unsigned char>(ch)));
-@@ -1407,8 +1412,8 @@ void browserInput(double t) {
+@@ -1409,8 +1410,8 @@ void browserInput(double t) {
          }
          move -= repeatStep(b.up, ui::keyDown(VK_UP), t);
          move += repeatStep(b.down, ui::keyDown(VK_DOWN), t);
@@ -522,7 +500,7 @@ index 8e0f4db..9286ea8 100644
          if (ui::keyPressed(VK_HOME)) move = -100000;
          if (ui::keyPressed(VK_END)) move = 100000;
          if (ui::keyPressed(VK_LEFT)) browserSetTab(b.tab - 1);
-@@ -1416,7 +1421,12 @@ void browserInput(double t) {
+@@ -1418,7 +1419,12 @@ void browserInput(double t) {
          act = ui::keyPressed(VK_RETURN);
          back = repeatStep(b.back, ui::keyDown(VK_BACK), t, 0.05) != 0;
          del = ui::keyPressed(VK_DELETE);
@@ -536,7 +514,7 @@ index 8e0f4db..9286ea8 100644
      }
      if (g_pad.have && padComboBusy()) g_lbBrowser.clean = g_rbBrowser.clean = false;  // a combo, not a tab change
      if (g_pad.have && !padComboBusy()) {
-@@ -1426,10 +1436,15 @@ void browserInput(double t) {
+@@ -1428,10 +1434,15 @@ void browserInput(double t) {
          const int l = bumperSteps(g_lbBrowser, kPadLB, t), r = bumperSteps(g_rbBrowser, kPadRB, t);
          if (l) browserSetTab(b.tab - 1);
          if (r) browserSetTab(b.tab + 1);
@@ -554,7 +532,7 @@ index 8e0f4db..9286ea8 100644
              if (!b.query.empty()) { b.query.clear(); b.dirty = true; }
              else back = true;
          }
-@@ -1446,14 +1461,15 @@ void browserInput(double t) {
+@@ -1448,14 +1459,15 @@ void browserInput(double t) {
          else if (std::abs(move) == 1 && (b.sel + move < 0 || b.sel + move >= n)) b.sel = (b.sel + move + n) % n;  // wraps, as the menu
          else b.sel = std::clamp(b.sel + move, 0, n - 1);
      }
@@ -572,7 +550,7 @@ index 8e0f4db..9286ea8 100644
  }
 
  // The pad (0.12.0): a shoulder button held with something selected makes the right stick turn it instead of the camera.
-@@ -1742,10 +1758,57 @@ void drawBrowser() {
+@@ -1744,10 +1756,57 @@ void drawBrowser() {
      const ui::PanelLook& L = ui::panelLook();
      const uint32_t acc = ui::accent(), acc2 = ui::accent2();
      auto withA = [](uint32_t c, uint32_t a) { return (c & 0xFFFFFF00u) | (a & 0xFF); };
@@ -631,7 +609,7 @@ index 8e0f4db..9286ea8 100644
      // Where the next one goes: a marker at the crosshair's spot.
      float mx, my;
      if (g_hitOk && project(spawnPoint(), &mx, &my)) {
-@@ -1758,8 +1821,10 @@ void drawBrowser() {
+@@ -1760,8 +1819,10 @@ void drawBrowser() {
 
      // Title
      ui::rect(x, y, w, L.titleH, L.titleBar);
@@ -644,7 +622,7 @@ index 8e0f4db..9286ea8 100644
      const float tcy = y + L.titleH * 0.5f;
      static const std::string s_title = "OBJECT BROWSER";
      ui::text(i18n::tr(s_title), x + L.padX + ui::PX(1), tcy + ui::PY(1), L.textTitle, L.shadow, 0);
-@@ -1787,11 +1852,12 @@ void drawBrowser() {
+@@ -1789,11 +1850,12 @@ void drawBrowser() {
      ui::rect(x, y, w, L.crumbH, withA(L.crumbBar, 0xFF));
      const float ccy = y + L.crumbH * 0.5f;
      if (!b.query.empty()) {
@@ -657,11 +635,11 @@ index 8e0f4db..9286ea8 100644
 +        ui::text(found, x + w - L.padX, ccy, L.textSmall, L.textDim, 2);
      } else if (b.cat >= 0 && b.tab >= tObjects && b.tab <= tPeds && size_t(b.cat) < g_groups[b.tab - tObjects].size()) {
 -        ui::text(ui::fitText(i18n::tr(kTabs[b.tab]) + "  >  " + g_groups[b.tab - tObjects][size_t(b.cat)].name, w - L.padX * 2.f,
-+        ui::text(ui::fitText(i18n::tr(kTabs[b.tab]) + "  /  " + g_groups[b.tab - tObjects][size_t(b.cat)].name, w - L.padX * 2.f,
++        ui::text(ui::fitText(i18n::tr(kTabs[b.tab]) + "  /  " + catName(g_groups[b.tab - tObjects][size_t(b.cat)].name), w - L.padX * 2.f,
                               L.textSmall), x + L.padX, ccy, L.textSmall, L.textDim, 0);
      } else {
          ui::text(i18n::tr(g_padUsed ? "Search with the keyboard: just type" : "Type to search"), x + L.padX, ccy, L.textSmall,
-@@ -1800,10 +1866,10 @@ void drawBrowser() {
+@@ -1802,10 +1864,10 @@ void drawBrowser() {
      y += L.crumbH;
 
      // Rows
@@ -675,7 +653,7 @@ index 8e0f4db..9286ea8 100644
      const float right = x + w - L.padX - (scroll ? ui::PX(8) : 0.f);
      if (n == 0) {
          const char* empty = !b.query.empty()          ? "(no matches)"
-@@ -1818,17 +1884,18 @@ void drawBrowser() {
+@@ -1820,18 +1882,19 @@ void drawBrowser() {
              const BRow& r = b.rows[size_t(idx)];
              const float ry = y + float(k) * L.rowH, cy = ry + L.rowH * 0.5f;
              const bool on = idx == b.sel;
@@ -693,17 +671,20 @@ index 8e0f4db..9286ea8 100644
              std::string val;
              switch (r.kind) {
 -            case rCat: val = util::fmt("%zu  >", g_groups[r.g][size_t(r.c)].items.size()); break;
+-            case rItem: if (!b.query.empty()) val = g_groups[r.g][size_t(r.c)].name; break;
 +            case rCat: val = util::fmt("%zu  %s", g_groups[r.g][size_t(r.c)].items.size(), ui::actions().open); break;
-             case rItem: if (!b.query.empty()) val = g_groups[r.g][size_t(r.c)].name; break;
++            case rItem: if (!b.query.empty()) val = catName(g_groups[r.g][size_t(r.c)].name); break;
              case rRecent: if (size_t(r.i) < g_recent.size()) val = i18n::tr(kindLabel(g_recent[size_t(r.i)].key)); break;
              case rPlaced:
-@@ -1844,38 +1911,29 @@ void drawBrowser() {
+                 if (Rec* x2 = recById(r.i))
+@@ -1846,38 +1909,29 @@ void drawBrowser() {
                  end = right - ui::textWidth(v, L.textSmall) - ui::PX(10);
              }
              const std::string* nm = rowName(r);
 -            const float lx = x + L.padX + (on ? ui::PX(4) : 0.f);
+-            if (nm) ui::text(ui::fitText(*nm, end - lx, L.textRow), lx, cy, L.textRow, on ? L.textSel : L.text, 0);
 +            const float lx = x + L.padX + (on && !launcher ? ui::PX(4) : 0.f);
-             if (nm) ui::text(ui::fitText(*nm, end - lx, L.textRow), lx, cy, L.textRow, on ? L.textSel : L.text, 0);
++            if (nm) ui::text(ui::fitText(r.kind == rCat ? catName(*nm) : *nm, end - lx, L.textRow), lx, cy, L.textRow, on ? L.textSel : L.text, 0);
          }
          if (scroll) {
              const float tx = x + w - ui::PX(7), ty = y + ui::PY(4), tH = listH - ui::PY(8);
@@ -748,7 +729,7 @@ index 8e0f4db..9286ea8 100644
      ui::rect(x, y, w, descH, L.descBg);
      ui::panelHGrad(x, y, w, ui::PY(1), withA(acc, 0xA0), withA(acc2, 0x40));
      ui::rect(x, y + ui::PY(6), ui::PX(2), descH - ui::PY(12), acc2);
-@@ -1935,21 +1993,28 @@ void draw(bool menuOpen) {
+@@ -1937,21 +1991,28 @@ void draw(bool menuOpen) {
                              (uint64_t(std::lround(g_speed * 100.f)) << 8) | (uint64_t(ui::hotkey(ui::Hotkey::Spooner) & 0xFFFF) << 32);
      if (barKey != s_barKey) {
          s_barKey = barKey;
@@ -782,7 +763,7 @@ index 8e0f4db..9286ea8 100644
                  keyOf(aRoll).c_str(), turnStep(), keyOf(aGround).c_str(), keyOf(aFreeze).c_str(), keyOf(aLevel).c_str(),
                  keyOf(aCopy).c_str(), keyOf(aAgain).c_str(), keyOf(aAttach).c_str(), keyOf(aDelete).c_str(),
                  keyOf(aBrowse).c_str(), modeKey().c_str());
-@@ -2023,11 +2088,11 @@ void buildEdit(ui::Menu& m) {
+@@ -2025,11 +2086,11 @@ void buildEdit(ui::Menu& m) {
      const bool v = isVeh(r->e), pd = isPedE(r->e);
      m.info(v ? "Vehicle" : pd ? "Ped" : "Object",
             util::fmt("Model 0x%016llX. %s", (unsigned long long)r->key,
@@ -797,7 +778,7 @@ index 8e0f4db..9286ea8 100644
      if (r->att.valid()) {
          m.link("Attached: move it on Attach to Vehicle", g_attachM, "Its offset from the vehicle is set there.");
      } else {
-@@ -2038,7 +2103,7 @@ void buildEdit(ui::Menu& m) {
+@@ -2040,7 +2101,7 @@ void buildEdit(ui::Menu& m) {
          for (int i = 0; i < 3; ++i)
              m.real(rn[i], &g_ed.rot[i], -180.f, 180.f, turnStep(), "%.1f\xC2\xB0", "Rotation in degrees. The step is Turn Step on the Spooner page.", applyRot);
      }
@@ -806,7 +787,7 @@ index 8e0f4db..9286ea8 100644
          if (Rec* s = sel()) {
              s->frozen = g_ed.frozen;
              if (!s->att.valid()) ENTITY::FREEZE_ENTITY_POSITION(s->e, s->frozen ? TRUE : FALSE);
-@@ -2063,10 +2128,10 @@ void buildEdit(ui::Menu& m) {
+@@ -2065,10 +2126,10 @@ void buildEdit(ui::Menu& m) {
              else ENTITY::SET_ENTITY_ALPHA(s->e, s->alpha, FALSE);
          }
      });
@@ -821,7 +802,7 @@ index 8e0f4db..9286ea8 100644
      m.action("Deselect", "Right click does the same in Spooner Mode.", [] { select(Entity{}); });
      m.link("Attach to Vehicle", g_attachM, "Attach it to a car or truck, and move it there.");
  }
-@@ -2074,13 +2139,13 @@ void buildEdit(ui::Menu& m) {
+@@ -2076,13 +2137,13 @@ void buildEdit(ui::Menu& m) {
  void buildAttach(ui::Menu& m) {
      Rec* r = sel();
      if (r) syncEdit();
@@ -839,7 +820,7 @@ index 8e0f4db..9286ea8 100644
               [] { if (Rec* s = needSel()) attach(*s, g_lastVeh); });
      m.action("Attach to My Vehicle", "The vehicle you're in.", [] {
          if (Rec* s = needSel()) {
-@@ -2090,7 +2155,7 @@ void buildAttach(ui::Menu& m) {
+@@ -2092,7 +2153,7 @@ void buildAttach(ui::Menu& m) {
          }
      });
      if (!r->att.valid()) return;
@@ -848,7 +829,7 @@ index 8e0f4db..9286ea8 100644
      m.toggle("Collision While Attached", &g_ed.attCollision, "Off: nothing bumps into it.", [] {
          if (Rec* s = sel()) {
              s->attCollision = g_ed.attCollision;
-@@ -2133,8 +2198,9 @@ void buildDb(ui::Menu& m) {
+@@ -2135,8 +2196,9 @@ void buildDb(ui::Menu& m) {
          const Vector3 p = game::coords(r.e);
          const bool v = isVeh(r.e), pd = isPedE(r.e);
          const int id = r.id;
@@ -860,7 +841,7 @@ index 8e0f4db..9286ea8 100644
                   [id] {
                       for (const Rec& x : g_db)
                           if (x.id == id) {
-@@ -2148,7 +2214,7 @@ void buildDb(ui::Menu& m) {
+@@ -2150,7 +2212,7 @@ void buildDb(ui::Menu& m) {
  void buildControls(ui::Menu& m) {
      m.info("Spooner Mode On / Off", "A hotkey: change it in Settings > Hotkeys.", [] { return modeKey(); });
      m.info("Mouse", "Fixed: left click selects (hold to drag), right click deselects, the wheel does Nearer / Farther.",
@@ -869,31 +850,7 @@ index 8e0f4db..9286ea8 100644
      // 0.12.0: the pad's buttons are fixed (every pad Kerosene reads; the game gets none of it in Spooner Mode)
      m.info("Pad: Fly and Look", "Left stick flies, right stick looks (finer near the middle, faster the wider the view), the "
             "left and right triggers fly down and up, the left stick's click switches fast (x4) on and off.",
-@@ -2166,7 +2232,10 @@ void buildControls(ui::Menu& m) {
-             group = kBinds[i].group;
-             m.info(std::string("---- ") + group + " ----", "");
-         }
--        m.list(kBinds[i].label, &g_bindIdx[i], g_keyOptNames, kBinds[i].desc, [i] {
-+        // "Down" elsewhere means an incapacitated player, here it moves the camera.
-+        const auto& bind = kBinds[i];
-+        const std::string label = i18n::language() == "zh-CN" && !strcmp(bind.ini, "down") ? "下降" : bind.label;
-+        m.list(label, &g_bindIdx[i], g_keyOptNames, kBinds[i].desc, [i] {
-             g_actWas[i] = true;  // a key held while rebinding doesn't fire it
-             savePrefs();
-         });
-@@ -2187,9 +2256,9 @@ void buildSpawn(ui::Menu& m) {
-             if (!t.empty()) spawnModel(keyFrom(t), t);
-         });
-     });
--    m.action("Spawn Last Again", "The last model you spawned. In Spooner Mode: " + keyOf(aAgain) + ".", spawnAgain);
-+    m.action("Spawn Last Again", i18n::tr("The last model you spawned. In Spooner Mode: ") + keyOf(aAgain) + ".", spawnAgain);
-     for (int g = 0; g < 3; ++g)
--        m.link(util::fmt("%s (%zu)", kGroupNames[g], groupSize(g)), g_groupM,
-+        m.link(util::fmt("%s (%zu)", i18n::tr(kGroupNames[g]).c_str(), groupSize(g)), g_groupM,
-                g == 0 ? "Props from objects.txt, by category. Not every object in the game: Spawn by Model Name takes any other." :g == 1 ? "Every vehicle in Kerosene's list." : "Every ped in Kerosene's list.",
-                [g] { g_group = g; });
- }
-@@ -2221,6 +2290,8 @@ void buildCat(ui::Menu& m) {
+@@ -2237,6 +2299,8 @@ void buildCat(ui::Menu& m) {
 
  std::string status() {
      Rec* r = sel();
@@ -903,7 +860,7 @@ index 8e0f4db..9286ea8 100644
  }
  }  // namespace
 diff --git a/src/ui.cpp b/src/ui.cpp
-index fab3de7..2aaf90a 100644
+index 1496aa8..1246efa 100644
 --- a/src/ui.cpp
 +++ b/src/ui.cpp
 @@ -8,6 +8,7 @@
@@ -1074,7 +1031,16 @@ index fab3de7..2aaf90a 100644
  Menu& Menu::noWrap() { if (!items.empty()) items.back().wrap = false; return *this; }
  Menu& Menu::onEnter(std::function<void()> fn) { if (!items.empty()) items.back().enter = std::move(fn); return *this; }
  Menu& Menu::noSave() { if (!items.empty()) items.back().remember = false; return *this; }
-@@ -621,6 +702,7 @@ Menu& Menu::right(std::function<void()> fn, std::string hint) {
+@@ -542,7 +623,7 @@ int testPageByTitle(const char* title) {
+         if (g_menus[size_t(i)].title == title) return i;
+     return -1;
+ }
+-namespace { std::string valueText(const Item& it); }  // Rendering, below
++namespace { std::string valueText(const Item& it, const Number* draft = nullptr); }  // Rendering, below
+ // Simulator only: the value a row shows, in the current language (key: the row's English label); "" if no such row.
+ std::string testRowValue(int menu, const char* key) {
+     if (menu < 0 || menu >= menuCount()) return "";
+@@ -637,6 +718,7 @@ Menu& Menu::right(std::function<void()> fn, std::string hint) {
  static void runRebuild(int id) {
      Menu& m = get(id);
      if (m.rebuild) {
@@ -1082,7 +1048,7 @@ index fab3de7..2aaf90a 100644
          m.items.clear();
          m.rebuild(m);
          remember::pageBuilt(id);  // the first build of a dynamic page gives its rows' defaults
-@@ -629,6 +711,7 @@ static void runRebuild(int id) {
+@@ -645,6 +727,7 @@ static void runRebuild(int id) {
  void rebuildMenu(int id) { if (id >= 0 && id < menuCount()) runRebuild(id); }
 
  void push(int id) {
@@ -1090,7 +1056,7 @@ index fab3de7..2aaf90a 100644
      if (id < 0 || id >= int(g_menus.size())) return;
      if (thisVersion(g_menus[size_t(id)].newIn)) seeNew(pageId(id));  // a new page, opened: its NEW tag has done its job
      runRebuild(id);
-@@ -636,6 +719,7 @@ void push(int id) {
+@@ -652,6 +735,7 @@ void push(int id) {
      g_snap = true;
  }
  void pop() {
@@ -1098,7 +1064,7 @@ index fab3de7..2aaf90a 100644
      if (g_nav.size() > 1) {
          g_nav.pop_back();
          runRebuild(g_nav.back().menu);
-@@ -646,6 +730,7 @@ void pop() {
+@@ -662,6 +746,7 @@ void pop() {
      }
  }
  void refresh() {
@@ -1106,7 +1072,7 @@ index fab3de7..2aaf90a 100644
      if (g_nav.empty()) return;
      runRebuild(g_nav.back().menu);
      clampScroll(g_nav.back(), int(get(g_nav.back().menu).items.size()));
-@@ -661,6 +746,7 @@ namespace {
+@@ -677,6 +762,7 @@ namespace {
  std::function<void(int, int)> g_pick;  // pickRow (Key Bindings): the next Enter / A on a row picks it instead of running it
  }  // namespace
  void close() {
@@ -1114,7 +1080,7 @@ index fab3de7..2aaf90a 100644
      g_open = false;
      g_blockLinger = true;
      if (g_pick) {
-@@ -756,7 +842,7 @@ const int kAutoMiniXS[] = {VK_F4, VK_F2, VK_HOME, VK_F11, VK_END, 0, 0, 0, 0, 0,
+@@ -772,7 +858,7 @@ const int kAutoMiniXS[] = {VK_F4, VK_F2, VK_HOME, VK_F11, VK_END, 0, 0, 0, 0, 0,
  // auto-center), F9 (performance HUD) and F10 (settings menu), plus [ and ] for aim sensitivity and Alt+Enter. Read in
  // Vodka's source, 2026-12-09 (crates/larp-hle/src/modules/gameinput.rs, gameinput/mnk.rs, settings/menu.rs).
  // Its default bindings.ini has no F1-F4, F11 or F12.
@@ -1123,7 +1089,7 @@ index fab3de7..2aaf90a 100644
  // Teleport to Waypoint, Undo Last Teleport, Auto Drive (0.11.0, akarakalp's #92 and #94), Vehicle Jump (0.11.0,
  // Gamen0ut's #72: its F3 under larp is larp's clean recording key now, and larp has no F key left) and Restore Original
  // Character (0.11.0, issue #41) have no automatic key (0 above) on any layer (Spooner Mode, 0.12.0, Kyuhl's #106, has one:
-@@ -974,6 +1060,7 @@ bool vhReload() {
+@@ -990,6 +1076,7 @@ bool vhReload() {
  // A key you picked that Kerosene keeps: one it can use, and not one the emulator has (it would do both).
  static bool pickedKey(int vk) { return vk && !keyName(vk).empty() && !reservedKey(vk, nullptr); }
  int autoHotkey(Hotkey h) {
@@ -1131,7 +1097,7 @@ index fab3de7..2aaf90a 100644
      switch (layer()) {
          case Layer::Darner: return kAutoDarner[int(h)];
          case Layer::Larp: return (underMiniXS() ? kAutoMiniXS : underNerr() ? kAutoNerr : kAutoLarp)[int(h)];
-@@ -984,9 +1071,10 @@ int autoHotkey(Hotkey h) {
+@@ -1000,9 +1087,10 @@ int autoHotkey(Hotkey h) {
  // The key in effect: the one you picked, else this emulator's automatic one, else (when a key you picked for
  // another hotkey, or an automatic one before it, has that) the first spare nobody has. Two hotkeys never share a key.
  int hotkey(Hotkey h) {
@@ -1143,7 +1109,7 @@ index fab3de7..2aaf90a 100644
      if (pickedKey(settings.keys[i])) return settings.keys[i];
      int used[int(Hotkey::Count)] = {}, n = 0;
      for (int j = 0; j < int(Hotkey::Count); ++j)
-@@ -1005,6 +1093,7 @@ int hotkey(Hotkey h) {
+@@ -1021,6 +1109,7 @@ int hotkey(Hotkey h) {
  const char* hotkeyLabel(Hotkey h) { return kHotkeyLabels[int(h)]; }
  const char* hotkeyIniKey(Hotkey h) { return kHotkeyIni[int(h)]; }
  void captureKey(std::function<void(int)> done) {
@@ -1151,7 +1117,7 @@ index fab3de7..2aaf90a 100644
      g_captureAny = false;
      g_capturedMods = 0;
      g_captureDone = std::move(done);
-@@ -1022,8 +1111,7 @@ void captureAnyKey(std::function<void(int)> done) {
+@@ -1038,8 +1127,7 @@ void captureAnyKey(std::function<void(int)> done) {
  }
 
  // Keys a key binding can use (0.11.0): every hotkey key, plus W, A, S, D, Space, Tab and the numpad keys the menu doesn't
@@ -1161,7 +1127,7 @@ index fab3de7..2aaf90a 100644
  std::string bindKeyName(int vk) {
      std::string n = keyName(vk);
      if (!n.empty()) return n;
-@@ -1054,7 +1142,7 @@ int bindKeyFromName(const std::string& name) {
+@@ -1070,7 +1158,7 @@ int bindKeyFromName(const std::string& name) {
      return 0;
  }
 
@@ -1170,7 +1136,7 @@ index fab3de7..2aaf90a 100644
  bool pickingRow() { return bool(g_pick); }
  void cancelPick() { g_pick = nullptr; }
 
-@@ -1085,16 +1173,23 @@ int padCombo(Hotkey h) {
+@@ -1101,16 +1189,23 @@ int padCombo(Hotkey h) {
  }
  std::string padComboName(int combo, bool forIni) {
      if (!validCombo(combo)) return std::string();
@@ -1196,7 +1162,7 @@ index fab3de7..2aaf90a 100644
      const int fam = util::padFamily();
      for (const PadButton& b : kPadButtons)
          if (b.bit == bit) return fam == 1 ? b.ps : fam == 2 ? b.nin : b.xbox;
-@@ -1145,10 +1240,11 @@ void onKeyboard(DWORD key, WORD, BYTE, BOOL, BOOL alt, BOOL wasDown, BOOL isUp)
+@@ -1161,10 +1256,11 @@ void onKeyboard(DWORD key, WORD, BYTE, BOOL, BOOL alt, BOOL wasDown, BOOL isUp)
              return;
          }
          if (wasDown || g_captured >= 0) return;  // auto-repeat (the Enter that started it); one key per capture
@@ -1212,7 +1178,7 @@ index fab3de7..2aaf90a 100644
              g_swallowUp = int(key);
              g_down[key] = true;
          } else if (key == VK_BACK || key == VK_OEM_MINUS || key == VK_NUMPAD0) {
-@@ -1160,6 +1256,7 @@ void onKeyboard(DWORD key, WORD, BYTE, BOOL, BOOL alt, BOOL wasDown, BOOL isUp)
+@@ -1176,6 +1272,7 @@ void onKeyboard(DWORD key, WORD, BYTE, BOOL, BOOL alt, BOOL wasDown, BOOL isUp)
          }
          return;  // a key that can't be a hotkey: keep waiting, and don't let it move the menu
      }
@@ -1220,7 +1186,7 @@ index fab3de7..2aaf90a 100644
      if (isUp && int(key) == g_swallowUp) {
          g_swallowUp = 0;
          g_down[key] = false;
-@@ -1205,7 +1302,7 @@ static void captureTick(double now) {
+@@ -1221,7 +1318,7 @@ static void captureTick(double now) {
      g_capFirst = 0;
      g_capLone = false;
      g_padSwallow |= g_padNow;  // the buttons of the combo (or the B) don't reach the menu as they're let go
@@ -1229,7 +1195,7 @@ index fab3de7..2aaf90a 100644
      auto done = std::move(g_captureDone);
      g_captureDone = nullptr;
      if (done) done(got);
-@@ -1388,7 +1485,7 @@ static void updateInput(double now) {
+@@ -1404,7 +1501,7 @@ static void updateInput(double now) {
          case B_RIGHT:  return any({VK_RIGHT, VK_NUMPAD6}, VK_GAMEPAD_DPAD_RIGHT, 0x0008);
          case B_SELECT: return any({VK_RETURN, VK_NUMPAD5}, VK_GAMEPAD_A, 0x1000);
          // Back: Backspace, Num 0 or - (0.11.0: builds with MFG Unlocker use Backspace for their own key).
@@ -1238,7 +1204,7 @@ index fab3de7..2aaf90a 100644
          case B_TOGGLE: {
              // The menu hotkey, or its pad combo (RB + d-pad LEFT unless you picked another; ViceMenu uses RB + d-pad right).
              const bool pad = !g_capturing && padComboHeld(menuPad);
-@@ -1509,6 +1606,7 @@ void textInputFrame() {
+@@ -1525,6 +1622,7 @@ void textInputFrame() {
  }  // namespace
 
  void textInput(const std::string& prompt, const std::string& initial, std::function<void(const std::string&)> done) {
@@ -1246,7 +1212,7 @@ index fab3de7..2aaf90a 100644
      g_text.active = true;
      g_text.prompt = i18n::tr(prompt);
      g_text.value = initial;
-@@ -1520,7 +1618,7 @@ bool textInputActive() { return g_text.active; }
+@@ -1536,7 +1634,7 @@ bool textInputActive() { return g_text.active; }
  //  Drawing primitives
  // ---------------------------------------------------------------------------------------------
  namespace {
@@ -1255,7 +1221,7 @@ index fab3de7..2aaf90a 100644
 
  void updateWindowMetrics() {
      HWND fg = GetForegroundWindow();
-@@ -1544,6 +1642,13 @@ float SnapY(float y) { return std::round(y * g_winH) / g_winH; }
+@@ -1560,6 +1658,13 @@ float SnapY(float y) { return std::round(y * g_winH) / g_winH; }
  float PX(float px) { return px / g_winW; }
  float PY(float py) { return py / g_winH; }
  float winAspect() { return g_winW / g_winH; }
@@ -1267,12 +1233,12 @@ index fab3de7..2aaf90a 100644
 +    return settings.accent == kLauncherAccent ? std::clamp(SnapX(settings.x), PX(2), 1.f - width - PX(2)) : settings.x;
 +}
 
- void rect(float x, float y, float w, float h, uint32_t c) {
-     c = Faded(c);
-@@ -1557,7 +1662,12 @@ void rect(float x, float y, float w, float h, uint32_t c) {
- void text(const std::string& s, float x, float cy, float size, uint32_t c, int align) {
+ namespace {
+ bool g_drew = false;  // rect or text drew this frame (wine::frame: Gamescope, #38)
+@@ -1584,7 +1689,12 @@ void text(const std::string& s, float x, float cy, float size, uint32_t c, int a
      c = Faded(c);
      if ((c & 0xFFu) == 0 || s.empty()) return;
+     g_drew = true;
 -    drawText(s.c_str(), x, cy - size * (th::CapCentre - settings.textNudge), size, c, align);
 +    // ViceHook uses a top-aligned DirectWrite layout. Full-height fallback glyphs sit
 +    // slightly higher than Segoe UI capitals. Keep the user's manual nudge.
@@ -1283,7 +1249,7 @@ index fab3de7..2aaf90a 100644
  }
 
  namespace {
-@@ -1699,9 +1809,20 @@ std::vector<std::string> wrap(const std::string& s, float maxW, float size, size
+@@ -1726,9 +1836,20 @@ std::vector<std::string> wrap(const std::string& s, float maxW, float size, size
          std::string run;
          for (size_t i = 0; i < w.size() && !overflow;) {
              const size_t n = std::min(u8len(static_cast<unsigned char>(w[i])), w.size() - i);
@@ -1305,7 +1271,7 @@ index fab3de7..2aaf90a 100644
              if (!run.empty()) { placeRun(run, space); space = false; run.clear(); }
              place(ch, space);
              space = false;
-@@ -1823,6 +1944,9 @@ void draw(const std::string& s, float x, float cy, float capH, Set set, float op
+@@ -1850,6 +1971,9 @@ void draw(const std::string& s, float x, float cy, float capH, Set set, float op
  }  // namespace pd
  }  // namespace
  // 0.12.0: the same, for panels outside the menu.
@@ -1315,7 +1281,7 @@ index fab3de7..2aaf90a 100644
  float textWidth(const std::string& s, float size) { return estW(s, size); }
  std::string fitText(const std::string& s, float maxW, float size) { return fit(s, maxW, size); }
  void panelHGrad(float x, float y, float w, float h, uint32_t l, uint32_t r) { hgrad(x, y, w, h, l, r); }
-@@ -1844,44 +1968,48 @@ bool gateExperimental(const Item& it) {
+@@ -1871,44 +1995,48 @@ bool gateExperimental(const Item& it) {
      return true;
  }
 
@@ -1397,7 +1363,7 @@ index fab3de7..2aaf90a 100644
  }
 
  void activate(Item& it) {
-@@ -1902,8 +2030,11 @@ void activate(Item& it) {
+@@ -1929,8 +2057,11 @@ void activate(Item& it) {
          break;
      case Type::Link:
          if (it.badge == Badge::NA) { gateExperimental(it); break; }
@@ -1411,7 +1377,7 @@ index fab3de7..2aaf90a 100644
          break;
      case Type::Info:
          if (it.badge == Badge::NA) gateExperimental(it);
-@@ -1914,20 +2045,48 @@ void activate(Item& it) {
+@@ -1941,20 +2072,48 @@ void activate(Item& it) {
 
  void navigate() {
      if (g_nav.empty()) return;
@@ -1462,7 +1428,7 @@ index fab3de7..2aaf90a 100644
          // A row with a second action (Menu::right): one press of Right runs it, held Right doesn't repeat it, and Right
          // doesn't page that row's list.
          // Picking a row for a key binding (0.11.0): Right on a link binds its page (the key opens the menu there).
-@@ -1937,7 +2096,7 @@ void navigate() {
+@@ -1964,7 +2123,7 @@ void navigate() {
              done(f.menu, f.sel);
              return;
          }
@@ -1471,7 +1437,7 @@ index fab3de7..2aaf90a 100644
              if (gateExperimental(it)) {
                  auto action = it.onRight;  // a copy: the action may rebuild the menu, which replaces this item
                  action();
-@@ -1945,14 +2104,18 @@ void navigate() {
+@@ -1972,14 +2131,18 @@ void navigate() {
              return;
          }
          if (it.adjustable()) {
@@ -1495,16 +1461,15 @@ index fab3de7..2aaf90a 100644
              clampScroll(f, n);
          }
          if (g_btn[B_SELECT].pressed && g_pick && items[size_t(f.sel)].type != Type::Link) {
-@@ -1965,7 +2128,7 @@ void navigate() {
+@@ -1992,7 +2155,6 @@ void navigate() {
      }
      if (g_btn[B_BACK].pressed) pop();
  }
 -std::string valueText(const Item& it);  // Rendering, below
-+std::string valueText(const Item& it, const Number* draft = nullptr);  // Rendering, below
 
  }  // namespace
 
-@@ -1975,12 +2138,25 @@ std::string valueText(const Item& it);  // Rendering, below
+@@ -2002,12 +2164,25 @@ std::string valueText(const Item& it);  // Rendering, below
  // name to type, a key to press, a page it opens) opens the menu.
  bool runnable(const Item& it) { return it.type != Type::Info; }
  bool runRow(int menu, int index) {
@@ -1530,7 +1495,7 @@ index fab3de7..2aaf90a 100644
      const size_t navBefore = g_nav.size();
      // The value after a change, read from the row as it is then (a change can rebuild its page).
      auto valueNow = [&]() -> std::string {
-@@ -2056,17 +2232,17 @@ namespace {
+@@ -2083,22 +2258,22 @@ namespace {
  // ---------------------------------------------------------------------------------------------
  //  Rendering
  // ---------------------------------------------------------------------------------------------
@@ -1539,10 +1504,15 @@ index fab3de7..2aaf90a 100644
      switch (it.type) {
 -    case Type::Int: return util::fmt(it.fmt ? it.fmt : "%d", *it.i);
 -    case Type::Float: return util::fmt(it.fmt ? it.fmt : "%.2f", *it.f);
--    case Type::List: return it.opts.empty() ? "-" : i18n::tr(it.opts[size_t(*it.i) % it.opts.size()]);
 +    case Type::Int: return util::fmt(it.fmt ? it.fmt : "%d", draft ? draft->i : *it.i);
 +    case Type::Float: return util::fmt(it.fmt ? it.fmt : "%.2f", draft ? draft->f : *it.f);
-+    case Type::List: return it.opts.empty() ? "-" : i18n::tr(it.opts[size_t(draft ? draft->i : *it.i) % it.opts.size()]);
+     case Type::List: {
+         if (it.opts.empty()) return "-";
+-        const std::string& o = it.opts[size_t(*it.i) % it.opts.size()];
++        const std::string& o = it.opts[size_t(draft ? draft->i : *it.i) % it.opts.size()];
+         // 0.12.1: key names (Spooner > Controls) as on the key; translated, "Down" was 倒地 (a downed bodyguard) in Chinese
+         return it.rawOpts && o != "None" ? o : i18n::tr(o);
+     }
      default: return it.value ? it.value() : std::string();
      }
  }
@@ -1555,7 +1525,7 @@ index fab3de7..2aaf90a 100644
      return 0.f;
  }
 
-@@ -2077,6 +2253,233 @@ void badge(const char* txt, float right, float cy, uint32_t col, uint32_t textCo
+@@ -2109,6 +2284,233 @@ void badge(const char* txt, float right, float cy, uint32_t col, uint32_t textCo
      text(txt, right - w * 0.5f + PX(1), cy, th::TextSmall - 0.001f, textCol ? textCol : col, 1);
  }
 
@@ -1789,7 +1759,7 @@ index fab3de7..2aaf90a 100644
  // Draws the right side of a row; returns where the label must end.
  float drawValue(const Item& it, float right, float rowY, float cy, bool sel) {
      const uint32_t acc = accent();
-@@ -2102,9 +2505,6 @@ float drawValue(const Item& it, float right, float rowY, float cy, bool sel) {
+@@ -2134,9 +2536,6 @@ float drawValue(const Item& it, float right, float rowY, float cy, bool sel) {
      case Type::Int:
      case Type::Float: {
          float bw = th::SliderBoxW, bx = right - bw, t = fraction(it);
@@ -1799,7 +1769,7 @@ index fab3de7..2aaf90a 100644
          text(valueText(it), bx + bw * 0.5f, cy, th::TextRow, sel ? th::TextSel : th::Text, 1);
          float barX = bx + PX(14), barW = bw - PX(28), barY = rowY + th::RowH - PY(5);
          rect(barX, barY, barW, PY(2), th::Track);
-@@ -2114,16 +2514,14 @@ float drawValue(const Item& it, float right, float rowY, float cy, bool sel) {
+@@ -2146,16 +2545,14 @@ float drawValue(const Item& it, float right, float rowY, float cy, bool sel) {
      }
      case Type::List: {
          float bw = th::ListBoxW, bx = right - bw;
@@ -1819,7 +1789,7 @@ index fab3de7..2aaf90a 100644
          std::string v = it.value ? it.value() : std::string();
          if (!v.empty()) {
              text(v, end, cy, th::TextSmall, th::TextMuted, 2);
-@@ -2155,8 +2553,8 @@ std::string breadcrumb(float maxW) {
+@@ -2187,8 +2584,8 @@ std::string breadcrumb(float maxW) {
      for (size_t i = 0; i < g_nav.size(); ++i)
          parts.push_back(i == 0 ? i18n::tr("HOME") : i18n::heading(get(g_nav[i].menu).title));
      auto join = [&](size_t from) {
@@ -1830,7 +1800,7 @@ index fab3de7..2aaf90a 100644
          return s;
      };
      size_t first = 0;
-@@ -2362,33 +2760,83 @@ void edges(float x, float y, float w, float bh) {
+@@ -2394,33 +2791,83 @@ void edges(float x, float y, float w, float bh) {
  }
  }  // namespace xmas
 
@@ -1938,7 +1908,7 @@ index fab3de7..2aaf90a 100644
      vgrad(x, y, w, th::BannerH, builtinXmas ? xmas::BannerTop : th::BannerTop, builtinXmas ? xmas::BannerBottom : th::BannerBottom);
      if (g_look.banner >= 0) drawImage(g_look.banner, x, y, w, th::BannerH, g_alpha * g_look.bannerAlpha);
      // The holiday banner (0.11.0): its pictures when Kerosene\xmas has them, else the plain snow.
-@@ -2483,6 +2931,127 @@ void drawMenu() {
+@@ -2515,6 +2962,127 @@ void drawMenu() {
          text("\"" + fit(m.filter, 0.07f, th::TextSmall) + "\"", x + w - th::PadX, y + th::CrumbH * 0.5f, th::TextSmall, acc2, 2);
      y += th::CrumbH;
 
@@ -2066,7 +2036,7 @@ index fab3de7..2aaf90a 100644
      // 4. Rows
      const int vis = std::min(n, th::MaxVisible);
      const float listH = float(std::max(vis, 1)) * th::RowH;
-@@ -2493,7 +3062,13 @@ void drawMenu() {
+@@ -2525,7 +3093,13 @@ void drawMenu() {
          text(i18n::tr(m.filter.empty() ? "(empty)" : "(no matches)"), x + w * 0.5f, y + th::RowH * 0.5f, th::TextRow, th::TextMuted, 1);
      } else {
          float hy = y + g_hl * th::RowH;
@@ -2081,7 +2051,7 @@ index fab3de7..2aaf90a 100644
          else hgrad(x, hy, w, th::RowH, WithA(selc, 0x58), WithA(selc, 0x1C));
          if (g_look.selBar) {
              rect(x, hy, PX(4), th::RowH, selc);
-@@ -2506,22 +3081,37 @@ void drawMenu() {
+@@ -2538,22 +3112,37 @@ void drawMenu() {
              bool sel = idx == f.sel;
              float rowY = y + float(i) * th::RowH, cy = rowY + th::RowH * 0.5f;
              if (!sel && (idx & 1) && g_look.stripes) rect(x, rowY, w, th::RowH, th::RowStripe);
@@ -2126,7 +2096,7 @@ index fab3de7..2aaf90a 100644
              else if (dot) rect(after, cy - PY(2.5f), PX(5), PY(5), newCol);
          }
          if (scroll) {
-@@ -2530,53 +3120,32 @@ void drawMenu() {
+@@ -2562,53 +3151,32 @@ void drawMenu() {
              float thumbY = ty + (tH - thumbH) * float(f.top) / float(n - vis);
              rect(tx, ty, PX(3), tH, th::Track);
              rect(tx, thumbY, PX(3), thumbH, acc);
@@ -2194,7 +2164,7 @@ index fab3de7..2aaf90a 100644
          bool adj = cur && cur->adjustable();
          const bool pickLink = g_pick && cur && cur->type == Type::Link;  // Key Bindings: Right binds the page
          const bool alternate = cur && (bool(cur->onRight) || pickLink);
-@@ -2618,7 +3187,8 @@ void drawMenu() {
+@@ -2650,7 +3218,8 @@ void drawMenu() {
          }
          y += fh * 2.f + PY(4);
      } else {
@@ -2204,7 +2174,7 @@ index fab3de7..2aaf90a 100644
          y += PY(2);
      }
      s_lastH = y - menuTop;
-@@ -2632,7 +3202,33 @@ void drawMenu() {
+@@ -2664,7 +3233,33 @@ void drawMenu() {
      }
 
      // 7. Text entry box over the list
@@ -2239,7 +2209,7 @@ index fab3de7..2aaf90a 100644
          float bw = w - PX(24), bh = PY(84), bx = x + PX(12), by = settings.y + th::BannerH + th::TitleH + PY(40);
          rect(bx - PX(2), by - PY(2), bw + PX(4), bh + PY(4), acc);
          rect(bx, by, bw, bh, 0x0B0814FA);
-@@ -2640,7 +3236,9 @@ void drawMenu() {
+@@ -2672,7 +3267,9 @@ void drawMenu() {
          rect(bx + PX(12), by + PY(32), bw - PX(24), PY(28), 0x1A1428FF);
          bool caret = std::fmod(util::now(), 1.0) < 0.55;
          text(fit(g_text.value, bw - PX(48), th::TextRow) + (caret ? "|" : " "), bx + PX(20), by + PY(46), th::TextRow, th::TextSel, 0);
@@ -2250,7 +2220,7 @@ index fab3de7..2aaf90a 100644
      }
      g_alpha = 1.f;
  }
-@@ -2699,10 +3297,12 @@ void tick(double now, float dt) {
+@@ -2731,10 +3328,12 @@ void tick(double now, float dt) {
          textInputFrame();
          pads::block(VH_BLOCK_KEYBOARD | VH_BLOCK_PAD_NAV);  // typing: every key
      } else {

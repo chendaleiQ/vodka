@@ -19,6 +19,7 @@ DWORD GetModuleFileNameW(HMODULE mod, wchar_t* b, DWORD) {
 }
 
 namespace jobs { bool busy() { return false; } const char* current() { return ""; } }
+namespace wine { void noteToast() {} }
 namespace pads {
 void block(uint32_t) {}
 bool readHid(util::Pad*, int*) { return false; }
@@ -43,6 +44,7 @@ namespace resetkero { int buildMenu() { return ui::create("Reset Kerosene"); } }
 namespace freecam { void ghost(bool) {} void setActive(bool) {} }
 namespace noclip { void off() {} }
 namespace spooner { void off() {} }
+namespace aimassist { void off() {} }
 namespace player { void reset() {} }
 namespace world { void reset() {} }
 namespace sandbox { void reset() {} }

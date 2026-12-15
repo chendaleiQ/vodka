@@ -34,13 +34,16 @@ def check_chinese(source, work):
             assert 'name.category.' + row.partition('|')[0] in after
     for src, expected in [('ON', '开启'), ('OFF', '关闭'), ('Up/Down: Navigate', '上下：选择'),
                           ('Left/Right: Adjust', '左右：调整'), ('Left/Right: Page', '左右：翻页'),
-                          ('Spooner', '场景编辑器'), ('Max Health', '生命值上限'), ('Spawn by Hash', '按哈希值生成'),
+                          ('Spooner', '场景编辑器'), ('Novelty Masks', '趣味面具'),
+                          ('Max Health', '生命值上限'), ('Spawn by Hash', '按哈希值生成'),
                           ('Reset Kerosene', '重置 Kerosene'), ('Turn: Pitch (Hold)', '俯仰（按住）'),
                           ('Enter: Select', '回车：选择'), ('A: Select', 'A：选择'), ('%s: Close', '%s：关闭')]:
         assert after[key(src)] == expected
     # A new upstream translation supersedes a local addition, while model IDs stay untouched.
-    supplied = original + ('\n' + key('Spooner') + '=上游新译名\n').encode()
-    assert entries(merge(en_bytes, supplied))[key('Spooner')] == '上游新译名'
+    additions = sorted(text - before.keys())
+    if additions:
+        supplied = original + ('\n' + additions[0] + '=' + after[additions[0]] + '（上游）\n').encode()
+        assert entries(merge(en_bytes, supplied))[additions[0]] == after[additions[0]] + '（上游）'
     assert all(k not in after for k in en if k.startswith('name.vehicle.') and k not in before)
     path.write_bytes(merged)
     subprocess.run([sys.executable, source / 'tools/validate_locales.py', locales], check=True)
@@ -110,6 +113,7 @@ HMODULE g_module = (void*)1;
 double g_simTime = 80.;
 int writes = 0, family = 0;
 WORD pad = 0;
+namespace wine { void noteToast() {} }
 namespace settingsm { void save() {} }
 namespace remember { void changed() { ++writes; } void pageBuilt(int) {} }
 namespace jobs { bool busy() { return false; } const char* current() { return ""; } }
@@ -317,6 +321,20 @@ int main() {
     key(VK_DOWN); // Switch the hints from controller to keyboard.
     get(sub).items.clear();
     assert(i18n::setLanguage("zh-CN"));
+    // Kerosene 0.12.1 shows physical key names verbatim, including unconfirmed changes.
+    int binding = 0;
+    get(sub).list("Key", &binding, {"Down", "Delete", "None"}, "").keyNames();
+    frame();
+    assert(has("Down") && !has("倒地"));
+    key(VK_RIGHT);
+    assert(has("Delete") && !has("删除") && binding == 0);
+    key(VK_RETURN);
+    assert(binding == 1 && testRowValue(sub, "Key") == "Delete");
+    key(VK_RIGHT);
+    assert(has("无") && binding == 1);
+    key(VK_ESCAPE);
+    assert(has("Delete") && binding == 1);
+    get(sub).items.clear();
     get(sub).link("Settings", root, "Settings > Example")
             .toggle("Switch", &on, "")
             .list("Options", &index, {"First","Second","Third"}, "")
