@@ -81,19 +81,7 @@ def probe(tag):
         require(status == b'200', 'Mirror asset unavailable')
 
 
-def stage(path, token):
-    require(re.fullmatch('[0-9a-f]{64}', token), 'Invalid staging credential')
-    require(path.name in ASSETS, 'Not a release asset')
-    # The credential goes through stdin, never an argument, URL or redirect.
-    result = subprocess.run(['curl', '-q', '--config', '-', '--fail', '--silent', '--show-error',
-                             '--connect-timeout', '12', '--max-time', '155', '--retry', '1',
-                             '--output', os.devnull, '--write-out', '%{http_code}',
-                             '--upload-file', path, ROOT.rsplit('/', 1)[0] + '/vodka-incoming/' + path.name],
-                            input=f'user = "vodka-stage:{token}"\n'.encode(), stdout=subprocess.PIPE)
-    return result.returncode == 0 and result.stdout in (b'201', b'204')
-
-
-def upload(process, index, assets, directory, token=None):
+def upload(process, index, assets, directory):
     process.stdin.write(index)
     process.stdin.flush()
     pending = assets.copy()
@@ -120,12 +108,8 @@ def upload(process, index, assets, directory, token=None):
         data = path.read_bytes()
         require(hashlib.sha256(data).hexdigest() == expected, 'Digest mismatch for ' + request)
         print('Uploading', request, flush=True)
-        if token and size > 65536 and stage(path, token):
-            print('HTTPS staging complete', request, flush=True)
-            process.stdin.write(b'staged\n')
-        else:
-            process.stdin.write(f'{size}\n'.encode())
-            process.stdin.write(data)
+        process.stdin.write(f'{size}\n'.encode())
+        process.stdin.write(data)
         process.stdin.flush()
         del data
 
@@ -135,7 +119,6 @@ def main():
     parser.add_argument('--credentials', type=Path, required=True)
     parser.add_argument('--directory', type=Path, required=True)
     args = parser.parse_args()
-    token = os.environ.pop("MIRROR_STAGE_TOKEN", "").strip()
     keys = args.credentials
     releases = json.loads(subprocess.check_output(['gh', 'api', f'repos/{REPO}/releases?per_page=100']))
     doc, assets = manifest(releases)
@@ -152,7 +135,7 @@ def main():
            '-o', 'HostKeyAlias=vodka-origin', '-o', f'UserKnownHostsFile={keys}/known_hosts',
            '-i', str(keys / 'upload'), 'vodka-publish@' + host]
     with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
-        upload(process, index, assets, args.directory, token)
+        upload(process, index, assets, args.directory)
         process.stdin.close()
         require(process.wait(timeout=20) == 0, 'Origin rejected publication')
     print('Published', head, 'with', len(doc['releases']), 'releases')

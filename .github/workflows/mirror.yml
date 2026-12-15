@@ -59,7 +59,6 @@ jobs:
       - name: Sign the release list and publish missing assets to Tencent Cloud
         env:
           GH_TOKEN: ${{ github.token }}
-          MIRROR_STAGE_TOKEN: ${{ secrets.MIRROR_STAGE_TOKEN }}
           MIRROR_HOST: ${{ secrets.MIRROR_HOST }}
           MIRROR_KNOWN_HOSTS: ${{ secrets.MIRROR_KNOWN_HOSTS }}
           MIRROR_SSH_KEY: ${{ secrets.MIRROR_SSH_KEY }}
