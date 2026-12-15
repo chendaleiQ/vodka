@@ -360,8 +360,18 @@ pub(super) fn status(raw: &str) -> String {
         "The title's own upscaler is not sharpened." => "游戏自带超分辨率不进行锐化。".into(),
         "XeSS frame generation is unavailable. Enable it at startup with libxess_fg.dll and libxell.dll installed." => "XeSS 帧生成不可用。请安装 libxess_fg.dll 和 libxell.dll 并重启。".into(),
         "Needs the layer's upscaler (DLSS or FSR) on." => "需开启兼容层的超分辨率（DLSS 或 FSR）。".into(),
-        "nvngx_latewarp.dll not found (place in dlss/ or streamline/)" => "未找到 nvngx_latewarp.dll，请放入 dlss/ 或 streamline/。".into(),
-        "NVIDIA Reflex 2 (calibrating camera...)" => "NVIDIA Reflex 2 正在校准镜头...".into(),
+        "nvngx_latewarp.dll missing. Use Launcher > Get Runtimes or dlss/." => "缺少 nvngx_latewarp.dll，请在启动器「系统 → 运行库」安装或放入 dlss/。".into(),
+        "NVIDIA Reflex 2 unavailable: NGX feature 15 failed (see log)" => "NVIDIA Reflex 2 不可用，NGX 功能 15 失败，请查看日志。".into(),
+        "Paused: frame generation is on and LARP_FRAME_WARP_WITH_FG=0" => "已暂停，帧生成已开启且 LARP_FRAME_WARP_WITH_FG=0。".into(),
+        "Paused: FSR/XeSS frame generation (use DLSS or turn it off)" => "已暂停，请改用 DLSS 或关闭 FSR/XeSS 帧生成。".into(),
+        "Paused: DLSS-G refused the distortion field (until resize)" => "已暂停，DLSS-G 拒绝了变换场，调整窗口大小后重试。".into(),
+        "Paused: picture stretched to the window" => "已暂停，画面已拉伸至窗口大小。".into(),
+        "NVIDIA Reflex 2 (calibrating mouse...)" => "NVIDIA Reflex 2 正在校准鼠标…".into(),
+        "NVIDIA Reflex 2 ready (warps while the camera turns)" => "NVIDIA Reflex 2 已就绪，转动镜头时生效。".into(),
+        "Rain Fix unavailable. Requires the weather hook for build 1.0.2.1." => "降雨修复不可用，需要 1.0.2.1 版的天气接口。".into(),
+        _ if raw.starts_with("NVIDIA Reflex 2 (NGX) | ") => raw
+            .replace("input age", "输入延迟")
+            .replace(" deg", " 度"),
         _ if raw.starts_with("Intel XeSS ") => {
             let (main, limit) = match raw.split_once(" (") {
                 Some((main, rest)) => (main, rest),

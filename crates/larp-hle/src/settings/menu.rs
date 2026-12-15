@@ -1372,6 +1372,9 @@ mod tests {
             assert!(status.contains(part), "{status}");
         }
         assert!(zh::status("DLSS error 0x1234.").contains("0x1234"));
+        let missing = zh::status("nvngx_latewarp.dll missing. Use Launcher > Get Runtimes or dlss/.");
+        assert!(missing.contains("nvngx_latewarp.dll") && missing.contains("运行库"));
+        assert!(overlay::text_columns(&missing) <= COLUMNS - 2);
         assert_eq!(zh::keys("Shift, Mouse4"), "Shift、鼠标键 4");
         let path = format!("{}bindings.ini", "设置/".repeat(30));
         let line = status_line(path, true);
