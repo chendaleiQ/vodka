@@ -4,10 +4,10 @@
 //! A new executable still changes the manifest identity. These checks guard the
 //! formats and key inputs, not actual driver acceptance or a warm launch.
 
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 include!("../src/retired_shaders.rs");
 
@@ -224,45 +224,6 @@ fn replacement_inputs() {
     );
 }
 
-// larp-gpu has no SHA-256 dependency. Use one batch of the platform's
-// checksum tool, with file names passed as data, never as shell code.
-fn sha256(dir: &Path, names: &[String]) -> Vec<String> {
-    #[cfg(windows)]
-    let output = Command::new("powershell.exe")
-        .current_dir(dir)
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            r#"$ErrorActionPreference = 'Stop'
-            foreach ($name in $env:VODKA_HASH_FILES.Split('|')) {
-                (Get-FileHash -LiteralPath $name -Algorithm SHA256).Hash.ToLowerInvariant()
-            }"#,
-        ])
-        .env("VODKA_HASH_FILES", names.join("|"))
-        .output()
-        .unwrap();
-    #[cfg(not(windows))]
-    let output = Command::new("sha256sum")
-        .current_dir(dir)
-        .arg("--")
-        .args(names)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let hashes: Vec<_> = std::str::from_utf8(&output.stdout)
-        .unwrap()
-        .lines()
-        .map(|line| line.split_whitespace().next().unwrap().to_owned())
-        .collect();
-    assert_eq!(hashes.len(), names.len());
-    hashes
-}
-
 #[test]
 fn shipped_replacements() {
     let package = std::env::var_os("VODKA_SHADER_REPLACE_DIR");
@@ -317,18 +278,20 @@ fn shipped_replacements() {
             "missing replacement: {name}"
         );
     }
-    let hashes = sha256(&dir, &names);
-    // The Windows SDK on our runners produced different DXIL than upstream.
-    // Pin the entire sorted SHA256SUMS from the published v1.0.4 ZIP
-    // (532173b49c9c8155f59c1cf02d414cfefbccee229cb6d3cc24a594d970ecebaa).
-    // Never mix individual files from the two builds.
-    let mut manifest = blake3::Hasher::new();
-    for (name, digest) in names.iter().zip(&hashes) {
-        manifest.update(format!("{digest}  {name}\n").as_bytes());
+    // Use the same whole-pack fingerprint as the launcher. Our v1.0.4
+    // Windows build used a different DXC than upstream. Never combine
+    // individual files from the two builds. Avoid shell and module lookup.
+    let mut pack = Sha256::new();
+    let mut hashes = Vec::with_capacity(names.len());
+    for name in &names {
+        let hash = Sha256::digest(fs::read(dir.join(name)).unwrap());
+        pack.update(name.as_bytes());
+        pack.update([0]);
+        pack.update(hash);
+        hashes.push(format!("{hash:x}"));
     }
-    if manifest.finalize().to_hex().as_str()
-        == "d4d626f41bbed8a35b78141f81fa6248addf42881a340108658a145fb899c0ee"
-    {
+    let integrated = include_str!("../../../integration/shader-pack-1.0.4.sha256").trim();
+    if format!("{:x}", pack.finalize()) == integrated {
         return;
     }
     for (name, digest) in names.iter().zip(hashes) {

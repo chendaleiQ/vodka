@@ -34,10 +34,10 @@ pub(crate) const SHADOW_OD: &str = "nvidia-od/191ecaed66eea3b1.compute.dxil";
 // changed replacements. Launcher-only builds never read Cargo's DXC outputs.
 const SHADER_PACK_SHA256: &str = "0fa6e8f72eff21e413135767c7817a0e5c7a4218c5299b8c17e45dd4eca0fbd5";
 // Same shader sources, compiled on our Windows runner for v1.0.4.
-const INTEGRATED_104_SHA256: &str = "35324c3ec06633120ba44016ab5de6b5ab9c2e0d84a83c15d1134994455a0a9e";
+const INTEGRATED_104_SHA256: &str = include_str!("../../../integration/shader-pack-1.0.4.sha256");
 
 fn known_shader_pack(digest: &str) -> bool {
-    matches!(digest, SHADER_PACK_SHA256 | INTEGRATED_104_SHA256)
+    digest == SHADER_PACK_SHA256 || digest == INTEGRATED_104_SHA256.trim()
 }
 
 fn shader_fingerprint(dir: &Path, names: &[&str]) -> Result<String> {
