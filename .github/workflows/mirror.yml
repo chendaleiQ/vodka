@@ -1,0 +1,93 @@
+name: 发布腾讯云更新镜像
+
+on:
+  workflow_run:
+    workflows: ['VODKA + Kerosene', '检查 VODKA 和 Kerosene 上游发布']
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vodka-mirror
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    if: >-
+      github.repository == 'chendaleiQ/vodka' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       contains(fromJSON('["schedule","workflow_dispatch"]'), github.event.workflow_run.event)))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+      commit: ${{ steps.check.outputs.commit }}
+      sync: ${{ steps.check.outputs.sync }}
+    steps:
+      # Always use trusted main after promotion. Never download a triggering run's artifacts.
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - id: check
+        run: |
+          tag=$(jq -er '"v" + .version' integration/upstreams.json)
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || ! python3 -I integration/mirror/publish.py --probe "$tag"; then
+            echo "sync=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  mirror:
+    needs: probe
+    if: needs.probe.outputs.sync == 'true'
+    runs-on: ubuntu-24.04
+    environment: vodka-mirror
+    permissions:
+      contents: read
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.probe.outputs.commit }}
+          persist-credentials: false
+      - name: Sign the release list and publish missing assets to Tencent Cloud
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MIRROR_STAGE_TOKEN: ${{ secrets.MIRROR_STAGE_TOKEN }}
+          MIRROR_HOST: ${{ secrets.MIRROR_HOST }}
+          MIRROR_KNOWN_HOSTS: ${{ secrets.MIRROR_KNOWN_HOSTS }}
+          MIRROR_SSH_KEY: ${{ secrets.MIRROR_SSH_KEY }}
+          MIRROR_SIGNING_KEY: ${{ secrets.MIRROR_SIGNING_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          keys=$(mktemp -d)
+          trap 'rm -rf -- "$keys"' EXIT
+          printf '%s\n' "$MIRROR_SSH_KEY" > "$keys/upload"
+          printf '%s\n' "$MIRROR_KNOWN_HOSTS" > "$keys/known_hosts"
+          printf '%s\n' "$MIRROR_SIGNING_KEY" > "$keys/sign.pem"
+          unset MIRROR_KNOWN_HOSTS MIRROR_SSH_KEY MIRROR_SIGNING_KEY
+          for attempt in 1 2 3; do
+            if python3 -I integration/mirror/publish.py --credentials "$keys" --directory "$RUNNER_TEMP/mirror"; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            sleep $((attempt * 5))
+          done
+      - name: Verify the public signed index and both download paths
+        env:
+          TAG: ${{ needs.probe.outputs.tag }}
+        run: |
+          base=https://codex-reset.opentunnel.asia/vodka-updates
+          curl --retry 3 --max-time 25 -fsS "$base/index.json" -o "$RUNNER_TEMP/public.json"
+          cmp "$RUNNER_TEMP/mirror/index.json" "$RUNNER_TEMP/public.json"
+          for asset in vodka-win64.zip VODKA-Setup.exe; do
+            curl --retry 3 --max-time 30 -fsSI "$base/$TAG/$asset" >/dev/null
+          done

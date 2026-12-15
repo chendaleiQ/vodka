@@ -16,6 +16,7 @@ KEY = bytes.fromhex('33b138476fce9fad82cbae1f60e84d80ad5858e796d9e9c4881ef760e83
 TAG = re.compile(r'v1\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})')
 FILES = {'vodka-win64.zip': ('size', 'sha256'), 'VODKA-Setup.exe': ('setup_size', 'setup_sha256'),
          'SHA256SUMS.txt': (None, 'sums_sha256')}
+INCOMING = Path('/srv/vodka-incoming')
 KEEP = 10
 
 
@@ -93,9 +94,20 @@ def sync(root, stream, out):
             if path.is_file() and digest(path) == r[hash_key]:
                 continue
             print(relative, file=out, flush=True)
-            length = int(stream.readline(16))
-            check(length == r[size] if size else 0 < length <= 65536)
-            data = stream.read(length)
+            header = stream.readline(16)
+            if header == b'staged\n':
+                # The HTTP credential can only replace disposable staging slots.
+                # The signed transaction still authenticates every byte.
+                incoming = INCOMING / name
+                check(not incoming.is_symlink() and incoming.is_file())
+                length = incoming.stat().st_size
+                check(length == r[size] if size else 0 < length <= 65536)
+                with incoming.open('rb') as f:
+                    data = f.read(length + 1)
+            else:
+                length = int(header)
+                check(length == r[size] if size else 0 < length <= 65536)
+                data = stream.read(length)
             check(len(data) == length and hashlib.sha256(data).hexdigest() == r[hash_key])
             store(path, data)
             del data
