@@ -22,7 +22,7 @@ class WatchTests(unittest.TestCase):
             'actions/workflows/upstreams.yml/runs?branch=main&per_page=20': {'workflow_runs': self.runs},
             'actions/workflows/integrated.yml/runs?branch=main&per_page=20': {'workflow_runs': []},
             'contents/integration/upstreams.json?ref=abc': {'content': base64.b64encode(json.dumps(lock).encode())},
-            'releases/latest': {'tag_name': 'v1.0.8'},
+            'releases/latest': {'tag_name': 'v1.0.8', 'published_at': self.ago(100)},
             'repos/skuza-oss/vodka/releases/latest': {'tag_name': 'v0.7.5', 'published_at': self.ago(6000)},
             'repos/ACDevkit/Kerosene/releases/latest': {'tag_name': 'v0.12.1-alpha', 'published_at': self.ago(5000)},
         }
@@ -65,6 +65,29 @@ class WatchTests(unittest.TestCase):
         self.verify(watch.WATCH)
         core['published_at'] = self.ago(30)
         self.verify(watch.WATCH, watch.SYNC)
+
+    def test_repair_only_missing_or_failed_mirror_and_respect_cooldown(self):
+        self.urls['releases/latest']['published_at'] = self.ago(7200)
+        self.urls['actions/workflows/mirror.yml'] = {'state': 'active'}
+        runs = []
+        self.urls['actions/workflows/mirror.yml/runs?branch=main&per_page=20'] = {'workflow_runs': runs}
+        self.verify(watch.WATCH, watch.MIRROR)
+        runs.append(dict(status='completed', conclusion='success', event='workflow_run', created_at=self.ago(7400)))
+        self.verify(watch.WATCH, watch.MIRROR)  # Success was for an older release.
+        runs.insert(0, dict(status='in_progress', conclusion=None, event='workflow_run', created_at=self.ago(4800)))
+        self.verify(watch.WATCH)
+        runs[0].update(status='completed', conclusion='timed_out')
+        self.verify(watch.WATCH, watch.MIRROR)
+        runs.insert(0, dict(status='completed', conclusion='failure', event='workflow_dispatch', created_at=self.ago(1200)))
+        self.verify(watch.WATCH)
+        runs[0].update(created_at=self.ago(3900))
+        self.verify(watch.WATCH, watch.MIRROR)
+        for result in ('cancelled', 'success'):
+            runs[0].update(conclusion=result)
+            self.verify(watch.WATCH)
+        runs.clear()
+        self.urls['actions/workflows/mirror.yml']['state'] = 'disabled_manually'
+        self.verify(watch.WATCH)
 
     def test_queued_successor_survives_upstream_outage(self):
         del self.urls['repos/skuza-oss/vodka/releases/latest']

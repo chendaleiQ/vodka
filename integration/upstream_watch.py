@@ -10,6 +10,7 @@ REPO = 'chendaleiQ/vodka'
 BASE = f'repos/{REPO}'
 WATCH = 'upstream-watch.yml'
 SYNC = 'upstreams.yml'
+MIRROR = 'mirror.yml'
 UPSTREAMS = {'vodka': 'skuza-oss/vodka', 'kerosene': 'ACDevkit/Kerosene'}
 
 
@@ -27,6 +28,29 @@ def dispatch(workflow):
     # The repository, branch and workflows are constants. Never forward upstream data.
     subprocess.run(['gh', 'workflow', 'run', workflow, '--repo', REPO, '--ref', 'main'],
                    check=True, timeout=25)
+
+
+def recover_mirror(published_at, now):
+    """Retry a failed or missed transfer without rebuilding or signing here."""
+    published = datetime.fromisoformat(published_at)
+    if (now - published).total_seconds() < 600:
+        return  # Let workflow_run start the normal mirror job.
+    path = f'{BASE}/actions/workflows/{MIRROR}'
+    runs = get(path + '/runs?branch=main&per_page=20')['workflow_runs']
+    recent = [r for r in runs if r['conclusion'] != 'skipped' and
+              datetime.fromisoformat(r['created_at']) >= published]
+    if any(r['status'] != 'completed' or r['conclusion'] == 'success' for r in recent):
+        return
+    # Respect operator cancellations. At most one automatic retry per hour
+    # after the first retry, even if the receiver keeps failing immediately.
+    if recent and recent[0]['conclusion'] not in ('failure', 'timed_out'):
+        return
+    if any(r['event'] == 'workflow_dispatch' and
+           (now - datetime.fromisoformat(r['created_at'])).total_seconds() < 3600 for r in recent):
+        return
+    if get(path)['state'] == 'active':
+        dispatch(MIRROR)
+        print('Requested signed mirror recovery without rebuilding.')
 
 
 def check(run_id, now):
@@ -65,9 +89,11 @@ def check(run_id, now):
     lock = json.loads(base64.b64decode(pin['content']))
     releases = {key: get(f'repos/{repo}/releases/latest') for key, repo in UPSTREAMS.items()}
     latest = {key: release['tag_name'] for key, release in releases.items()}
-    published = get(f'{BASE}/releases/latest')['tag_name']
+    release = get(f'{BASE}/releases/latest')
+    published = release['tag_name']
     print(json.dumps({'upstreams': latest, 'published': published}))
     if published == 'v' + lock['version'] and all(lock[key]['tag'] == tag for key, tag in latest.items()):
+        recover_mirror(release['published_at'], now)
         return 'Both upstream releases are current.'
     if failed_at and all(age(r['published_at']) >= age(failed_at) for r in releases.values()):
         return 'Unsuccessful release on this commit. Backing off for one hour.'
