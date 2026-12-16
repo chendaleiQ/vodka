@@ -66,6 +66,32 @@ class ConflictTests(unittest.TestCase):
         self.assertFalse(git(self.root, 'ls-files', '-u'))
         self.assertEqual(ai.resolve(self.root, [], self.no_ai), [])
 
+    def test_all_launcher_languages_merge_independent_new_keys_together(self):
+        names = [f'launcher/src/locales/{locale}.ts'
+                 for locale in 'ar de es fr it ja ko pl pt-BR ru tr zh-CN zh-TW'.split()]
+        git(self.root, 'init', '-q', '-b', 'main')
+        git(self.root, 'config', 'user.name', 'Offline Test')
+        git(self.root, 'config', 'user.email', 'test@example.invalid')
+        for label, row in [('base', ''), ('fork', '  "Delete": "DEL",\n'), ('upstream', '  "Undo": "Undo",\n')]:
+            if label == 'upstream':
+                git(self.root, 'checkout', '-qb', 'upstream', 'HEAD^')
+            for name in names:
+                put(self.root, name, ('export default {\n' + row + '  "Key": "Key",\n}\n').encode())
+            git(self.root, 'add', '.')
+            git(self.root, 'commit', '-qm', label)
+        git(self.root, 'checkout', '-q', 'main')
+        git(self.root, 'merge', '--no-commit', 'upstream', check=False)
+        with self.assertRaisesRegex(ValueError, 'review required'):
+            ai.resolve(self.root, names + ['crates/larp-gpu/src/framewarp.rs'], self.no_ai)
+        with self.assertRaisesRegex(ValueError, 'Too many'):
+            ai.resolve(self.root, names + [f'launcher/src/locales/{n}.ts' for n in ('aa', 'ab', 'ac', 'ad')], self.no_ai)
+        self.assertEqual(ai.resolve(self.root, names, self.no_ai), names)
+        self.assertFalse(git(self.root, 'ls-files', '-u'))
+        for name in names:
+            merged = git(self.root, 'show', ':' + name)
+            self.assertIn(b'"Delete": "DEL"', merged)
+            self.assertIn(b'"Undo": "Undo"', merged)
+
     def test_reject_model_inventions_and_duplicated_rows(self):
         path = self.conflict()
         original = path.read_bytes()

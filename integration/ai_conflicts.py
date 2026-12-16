@@ -189,12 +189,19 @@ def resolve(root: Path, conflicts: list[str], choose) -> list[str]:
     """Stage only regular both-modified UI files, after validating the entire batch."""
     if not conflicts:
         return []
-    if len(conflicts) > 12 or len(set(conflicts)) != len(conflicts):
-        raise ValueError('Too many or duplicate unresolved files')
+    if len(set(conflicts)) != len(conflicts):
+        raise ValueError('Duplicate unresolved files')
+    # A single launcher change often touches all 13 translation catalogs.
+    # Validate the whole batch before any model call, and keep the separate
+    # limit on other presentation files. Never guess at executable code.
+    other = [name for name in conflicts if not LOCALE.fullmatch(name)]
+    blocked = [name for name in other if not (CSS.fullmatch(name) or name in (ZH, HUD))]
+    if blocked:
+        raise ValueError(f'Conflicts outside launcher/overlay UI allowlist, review required: {blocked!r}')
+    if len(conflicts) - len(other) > 16 or len(other) > 12:
+        raise ValueError('Too many unresolved catalogs or presentation files')
     pending = {}
     for name in conflicts:
-        if not (LOCALE.fullmatch(name) or CSS.fullmatch(name) or name in (ZH, HUD)):
-            raise ValueError(f'{name!r}: outside launcher/overlay UI allowlist')
         path = _path(root, name)
         stages = _git(root, 'ls-files', '-u', '-z', '--', name).stdout.split(b'\0')[:-1]
         blobs = []
