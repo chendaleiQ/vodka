@@ -79,8 +79,8 @@ python -B integration/package.py $src "$dir/larp.zip"
 
 Windows 分开执行测试、核心和 Kerosene 构建。启动器内嵌核心的着色器，等核心和插件传输校验通过后打包。三个 Rust 缓存仅用于依赖，首次构建或工具链变更可能需要重新编译。版本脚本会在上游清单和锁文件上补齐签名验证的两个直接依赖，其余手动修改仍触发保护。
 
-发布成功后，GitHub 的 `vodka-mirror` 环境只允许 main 使用。镜像任务对正式 Release 的版本、大小和 GitHub 文件摘要签名，将签名清单推送给仅能执行接收脚本的 SSH 账号。服务器验证 Ed25519 签名后按需从固定的 GitHub Release 分段获取缺失的大文件，失败时由同一条 SSH 连接补发。大小和 SHA-256 全部匹配后才原子替换 [版本清单](https://codex-reset.opentunnel.asia/vodka-updates/index.json)。保留最近 10 版 ZIP、安装包和校验文件。清单列出 GitHub 最近 100 条发布中的稳定整合版，更早的镜像文件缺失时客户端按签名哈希从 GitHub 下载。清单不可用时回退至原 GitHub 更新流程。
+发布成功后，GitHub 的 `vodka-mirror` 环境只允许 main 使用。签名任务读取正式 Release 的版本、大小和 GitHub 文件摘要，生成一份 Ed25519 签名清单。两个独立任务接收同一份清单。一个通过仅能执行接收脚本的 SSH 账号推送到腾讯云，另一个将 [vodka-index.json](https://github.com/chendaleiQ/vodka/releases/latest/download/vodka-index.json) 上传到对应的 GitHub Release。只有上传备用清单的任务具有仓库写权限，且无法读取签名和 SSH 密钥。服务器验证 Ed25519 签名后按需从固定的 GitHub Release 分段获取缺失的大文件，失败时由同一条 SSH 连接补发。大小和 SHA-256 全部匹配后才原子替换 [版本清单](https://codex-reset.opentunnel.asia/vodka-updates/index.json)。保留最近 10 版 ZIP、安装包和校验文件。清单列出 GitHub 最近 100 条发布中的稳定整合版，更早的镜像文件缺失时客户端按签名哈希从 GitHub 下载。1.0.6 至 1.0.9 的启动器在清单不可用时回退至 GitHub 匿名 API，可能受到限流。
 
 部署时将 [接收脚本](mirror/receive.py) 放在源站的 `/usr/local/lib/vodka-receive.py`，仅 root 能修改，依赖 Python 3.11+ 和 cryptography。专用账号 `vodka-publish` 仅可写入 `/srv/vodka-updates`，使用 root 管理的 authorized_keys 和 `restrict,command="/usr/bin/timeout 1200 /usr/bin/python3 -I /usr/local/lib/vodka-receive.py"`。在对应 TLS 虚拟主机包含 [Nginx 片段](mirror/nginx.conf)。环境密钥为 MIRROR_HOST、MIRROR_KNOWN_HOSTS（别名 vodka-origin）、MIRROR_SSH_KEY 和 MIRROR_SIGNING_KEY（Ed25519 PEM）。密钥不进入安装包和构建任务。变更签名公钥须同步接收端与启动器并安排旧客户端过渡。
 
-上传中断可重跑失败任务。已有正式版时，后续检查若发现镜像缺失或落后，会补传而不重复编译。定时检查还会验证公开清单的签名和最新版本的三个下载地址。[镜像任务](../.github/workflows/mirror.yml) 在发布或定时检查成功后独立运行，不阻塞下一轮编译。手动运行镜像任务可重新核对服务器保留的所有文件。
+上传中断可重跑失败任务。已有正式版时，后续检查若发现镜像缺失或落后，会补传而不重复编译。镜像工作流的探测步骤还会验证两份公开清单完全相同、签名有效，并检查腾讯云最新版本的三个下载地址。[镜像任务](../.github/workflows/mirror.yml) 在发布或定时检查成功后独立运行，不阻塞下一轮编译。手动运行镜像任务可重新核对服务器保留的所有文件。

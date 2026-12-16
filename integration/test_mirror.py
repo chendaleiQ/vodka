@@ -1,9 +1,12 @@
 import hashlib
 import io
+import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from mirror import publish
 
@@ -38,6 +41,59 @@ class MirrorTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             publish.manifest([good])
 
+    def test_probe_requires_both_public_copies_to_match(self):
+        tag, index = 'v1.0.9', b'signed\n'
+        with patch.object(publish, 'verify') as verify, patch.object(publish.subprocess, 'check_output') as get:
+            get.side_effect = [index, index, b'200', b'200', b'200']
+            publish.probe(tag)
+            verify.assert_called_once_with(index, tag)
+            self.assertEqual(get.call_args_list[1].args[0][-1],
+                             'https://github.com/chendaleiQ/vodka/releases/latest/download/vodka-index.json')
+            get.side_effect = [index, b'old\n']
+            with self.assertRaisesRegex(ValueError, 'differs'):
+                publish.probe(tag)
+            get.side_effect = [index, subprocess.CalledProcessError(22, 'curl')]
+            with self.assertRaises(subprocess.CalledProcessError):
+                publish.probe(tag)
+
+    def test_backup_only_replaces_a_known_stale_or_interrupted_index(self):
+        tag, index = 'v1.0.9', b'signed\n'
+        latest = release(tag)
+        doc, _ = publish.manifest([latest])
+        with tempfile.TemporaryDirectory() as tmp, patch.object(publish, 'verify', return_value=doc) as verify, \
+                patch.object(publish.subprocess, 'check_output') as get, patch.object(publish.subprocess, 'run') as run:
+            path = Path(tmp) / 'vodka-index.json'
+            path.write_bytes(index)
+            command = ['gh', 'release', 'upload', tag, str(path), '-R', 'chendaleiQ/vodka']
+            get.return_value = json.dumps(latest)
+            publish.publish_backup(path, tag)
+            verify.assert_called_once_with(index, tag)
+            run.assert_called_once_with(command, check=True)
+            run.reset_mock()
+            asset = dict(name=path.name, state='uploaded', digest='sha256:' + hashlib.sha256(index).hexdigest())
+            latest['assets'].append(asset)
+            get.return_value = json.dumps(latest)
+            publish.publish_backup(path, tag)
+            run.assert_not_called()
+            asset['digest'] = None
+            get.return_value = json.dumps(latest)
+            with self.assertRaisesRegex(ValueError, 'digest'):
+                publish.publish_backup(path, tag)
+            run.assert_not_called()
+            for state in ['uploaded', 'starter']:
+                asset.update(state=state, digest='sha256:' + '0' * 64)
+                get.return_value = json.dumps(latest)
+                publish.publish_backup(path, tag)
+                run.assert_called_once_with([*command, '--clobber'], check=True)
+                run.reset_mock()
+            get.return_value = json.dumps(release('v1.0.10'))
+            with self.assertRaisesRegex(ValueError, 'changed'):
+                publish.publish_backup(path, tag)
+            verify.side_effect = ValueError('invalid signature')
+            with self.assertRaisesRegex(ValueError, 'signature'):
+                publish.publish_backup(path, tag)
+            run.assert_not_called()
+
     def test_only_send_requested_verified_files(self):
         _, assets = publish.manifest([release('v1.0.1')])
         file = 'v1.0.1/vodka-win64.zip'
@@ -62,8 +118,6 @@ class MirrorTests(unittest.TestCase):
                 transfer(file + '\nOK\n')
 
     def test_interrupted_download_does_not_poison_retry(self):
-        from unittest.mock import patch
-
         _, assets = publish.manifest([release('v1.0.1')])
         request = 'v1.0.1/vodka-win64.zip'
         with tempfile.TemporaryDirectory() as tmp:

@@ -43,9 +43,71 @@ jobs:
             echo "sync=true" >> "$GITHUB_OUTPUT"
           fi
 
-  mirror:
+  sign:
     needs: probe
     if: needs.probe.outputs.sync == 'true'
+    runs-on: ubuntu-24.04
+    environment: vodka-mirror
+    permissions:
+      contents: read
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.probe.outputs.commit }}
+          persist-credentials: false
+      - name: Sign once for both destinations
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MIRROR_SIGNING_KEY: ${{ secrets.MIRROR_SIGNING_KEY }}
+        run: |
+          umask 077
+          key=$(mktemp)
+          trap 'rm -f -- "$key"' EXIT
+          printf '%s\n' "$MIRROR_SIGNING_KEY" > "$key"
+          unset MIRROR_SIGNING_KEY
+          python3 -I integration/mirror/publish.py --sign "$key" --directory "$RUNNER_TEMP/mirror"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signed-update-index
+          path: ${{ runner.temp }}/mirror/vodka-index.json
+          retention-days: 3
+          if-no-files-found: error
+          overwrite: true
+
+  backup:
+    needs: [probe, sign]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.probe.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: signed-update-index
+          path: ${{ runner.temp }}/mirror
+      - name: Publish the verified index on the matching GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I integration/mirror/publish.py --backup --directory "$RUNNER_TEMP/mirror"
+      - name: Verify the public latest download after redirects propagate
+        run: |
+          for delay in 0 5 15; do
+            sleep "$delay"
+            if curl -fsSL --proto '=https' --max-redirs 5 --max-time 20 --max-filesize 2097152 \
+              https://github.com/chendaleiQ/vodka/releases/latest/download/vodka-index.json \
+              -o "$RUNNER_TEMP/public.json" && cmp "$RUNNER_TEMP/mirror/vodka-index.json" "$RUNNER_TEMP/public.json"; then
+              exit 0
+            fi
+          done
+          exit 1
+
+  mirror:
+    needs: [probe, sign]
     runs-on: ubuntu-24.04
     environment: vodka-mirror
     permissions:
@@ -56,13 +118,16 @@ jobs:
         with:
           ref: ${{ needs.probe.outputs.commit }}
           persist-credentials: false
-      - name: Sign the release list and publish missing assets to Tencent Cloud
+      - uses: actions/download-artifact@v4
+        with:
+          name: signed-update-index
+          path: ${{ runner.temp }}/mirror
+      - name: Publish missing assets to Tencent Cloud
         env:
           GH_TOKEN: ${{ github.token }}
           MIRROR_HOST: ${{ secrets.MIRROR_HOST }}
           MIRROR_KNOWN_HOSTS: ${{ secrets.MIRROR_KNOWN_HOSTS }}
           MIRROR_SSH_KEY: ${{ secrets.MIRROR_SSH_KEY }}
-          MIRROR_SIGNING_KEY: ${{ secrets.MIRROR_SIGNING_KEY }}
         shell: bash
         run: |
           set -euo pipefail
@@ -71,8 +136,7 @@ jobs:
           trap 'rm -rf -- "$keys"' EXIT
           printf '%s\n' "$MIRROR_SSH_KEY" > "$keys/upload"
           printf '%s\n' "$MIRROR_KNOWN_HOSTS" > "$keys/known_hosts"
-          printf '%s\n' "$MIRROR_SIGNING_KEY" > "$keys/sign.pem"
-          unset MIRROR_KNOWN_HOSTS MIRROR_SSH_KEY MIRROR_SIGNING_KEY
+          unset MIRROR_KNOWN_HOSTS MIRROR_SSH_KEY
           for attempt in 1 2 3; do
             if python3 -I integration/mirror/publish.py --credentials "$keys" --directory "$RUNNER_TEMP/mirror"; then
               break
@@ -86,7 +150,7 @@ jobs:
         run: |
           base=https://codex-reset.opentunnel.asia/vodka-updates
           curl --retry 3 --max-time 25 -fsS "$base/index.json" -o "$RUNNER_TEMP/public.json"
-          cmp "$RUNNER_TEMP/mirror/index.json" "$RUNNER_TEMP/public.json"
+          cmp "$RUNNER_TEMP/mirror/vodka-index.json" "$RUNNER_TEMP/public.json"
           for asset in vodka-win64.zip VODKA-Setup.exe; do
             curl --retry 3 --max-time 30 -fsSI "$base/$TAG/$asset" >/dev/null
           done
