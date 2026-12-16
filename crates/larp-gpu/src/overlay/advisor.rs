@@ -1735,9 +1735,14 @@ mod tests {
         assert_eq!(generation(), g);
         publish(Some(Diagnosis::GpuBound { busy: 96.0, fix: GpuFix::Resolution }));
         assert_ne!(generation(), g);
-        assert_eq!(limiter().0, "GPU (96% busy) - lower DLSS mode or resolution");
+        let (busy, measuring) = if super::super::simplified_chinese() {
+            ("GPU 占用 96% · 降低 DLSS 档位或分辨率", "采样中")
+        } else {
+            ("GPU (96% busy) - lower DLSS mode or resolution", "measuring...")
+        };
+        assert_eq!(limiter().0, busy);
         publish(None);
-        assert_eq!(limiter(), ("measuring...".to_owned(), Tone::Dim));
+        assert_eq!(limiter(), (measuring.to_owned(), Tone::Dim));
     }
 
     #[test]
