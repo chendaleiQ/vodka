@@ -7,11 +7,10 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import sys
 
 ROOT = 'https://codex-reset.opentunnel.asia/vodka-updates'
 REPO = 'chendaleiQ/vodka'
-INDEX = 'vodka-index.json'
-LATEST = f'https://github.com/{REPO}/releases/latest/download/{INDEX}'
 ASSETS = {'vodka-win64.zip': ('size', 'sha256'), 'VODKA-Setup.exe': ('setup_size', 'setup_sha256'),
           'SHA256SUMS.txt': (None, 'sums_sha256')}
 TAG = re.compile(r'v1\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})')
@@ -62,10 +61,11 @@ def sign(doc, key):
     return line
 
 
-def verify(index, tag):
+def probe(tag):
+    """Check the public signature and newest files before skipping a scheduled sync."""
     require(TAG.fullmatch(tag), 'Invalid tag')
-    require(len(index) <= 2 << 20, 'Index too large')
-    envelope = json.loads(index)
+    curl = ['curl', '-fsS', '--max-time', '12', '--max-filesize', '2097152']
+    envelope = json.loads(subprocess.check_output([*curl, ROOT + '/index.json']))
     with tempfile.TemporaryDirectory() as work:
         sig, data = Path(work) / 'signature', Path(work) / 'payload'
         sig.write_bytes(bytes.fromhex(envelope['signature']))
@@ -75,48 +75,10 @@ def verify(index, tag):
                         '-in', data], check=True)
     doc = json.loads(envelope['payload'])
     require(doc['schema'] == 1 and doc['releases'][0]['tag'] == tag, 'Mirror is behind')
-    return doc
-
-
-def check_backup(index):
-    backup = subprocess.check_output(['curl', '-fsSL', '--proto', '=https', '--max-redirs', '5',
-                                      '--max-time', '20', '--max-filesize', '2097152', LATEST])
-    require(backup == index, 'GitHub release index differs from the signed index')
-
-
-def probe(tag):
-    """Check both public copies and newest files before skipping a scheduled sync."""
-    index = subprocess.check_output(['curl', '-fsS', '--max-time', '12', '--max-filesize', '2097152',
-                                     ROOT + '/index.json'])
-    verify(index, tag)
-    check_backup(index)
     for name in ASSETS:
         status = subprocess.check_output(['curl', '-fsSI', '--max-time', '12', '-o', os.devnull,
                                           '-w', '%{http_code}', f'{ROOT}/{tag}/{name}'])
         require(status == b'200', 'Mirror asset unavailable')
-
-
-def publish_backup(path, tag):
-    index = path.read_bytes()
-    doc = verify(index, tag)
-    # The release may have advanced since signing. Never replace an asset based
-    # on a failed download or a stale latest/download redirect.
-    latest = json.loads(subprocess.check_output(['gh', 'api', f'repos/{REPO}/releases/latest']))
-    require(manifest([latest])[0]['releases'] == doc['releases'][:1], 'Latest release changed')
-    existing = [a for a in latest['assets'] if a['name'] == INDEX]
-    require(len(existing) <= 1, 'Ambiguous release index')
-    command = ['gh', 'release', 'upload', tag, str(path), '-R', REPO]
-    if existing:
-        asset = existing[0]
-        if asset['state'] == 'uploaded':
-            digest = asset['digest'] or ''
-            require(re.fullmatch('sha256:[0-9a-f]{64}', digest), 'Missing release index digest')
-            if digest == 'sha256:' + hashlib.sha256(index).hexdigest():
-                return
-        else:
-            require(asset['state'] == 'starter', 'Unexpected release index state')
-        command.append('--clobber')
-    subprocess.run(command, check=True)
 
 
 def upload(process, index, assets, directory):
@@ -154,34 +116,18 @@ def upload(process, index, assets, directory):
 
 def main():
     parser = argparse.ArgumentParser()
-    mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument('--probe', metavar='TAG')
-    mode.add_argument('--sign', type=Path, metavar='KEY')
-    mode.add_argument('--backup', action='store_true')
-    mode.add_argument('--credentials', type=Path)
-    parser.add_argument('--directory', type=Path)
+    parser.add_argument('--credentials', type=Path, required=True)
+    parser.add_argument('--directory', type=Path, required=True)
     args = parser.parse_args()
-    if args.probe:
-        return probe(args.probe)
-    if not args.directory:
-        parser.error('--directory required for publication')
-    head = 'v' + json.loads(Path('integration/upstreams.json').read_bytes())['version']
-    path = args.directory / INDEX
-    if args.backup:
-        return publish_backup(path, head)
+    keys = args.credentials
     releases = json.loads(subprocess.check_output(['gh', 'api', f'repos/{REPO}/releases?per_page=100']))
     doc, assets = manifest(releases)
-    require(doc['releases'][0]['tag'] == head,
+    head = doc['releases'][0]['tag']
+    require(head == 'v' + json.loads(Path('integration/upstreams.json').read_bytes())['version'],
             'GitHub latest stable version differs from the verified integration')
-    if args.sign:
-        index = sign(doc, args.sign)
-        verify(index, head)
-        args.directory.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(index)
-        return
-    keys = args.credentials
-    index = path.read_bytes()
-    require(verify(index, head) == doc, 'Release list changed since signing')
+    index = sign(doc, keys / 'sign.pem')
+    args.directory.mkdir(parents=True, exist_ok=True)
+    (args.directory / 'index.json').write_bytes(index)
     host = os.environ['MIRROR_HOST']
     require(re.fullmatch(r'[a-zA-Z0-9.\-]+', host), 'Invalid host')
     cmd = ['ssh', '-T', '-F', '/dev/null', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
@@ -196,4 +142,7 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    if len(sys.argv) == 3 and sys.argv[1] == '--probe':
+        probe(sys.argv[2])
+    else:
+        main()
