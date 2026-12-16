@@ -79,7 +79,9 @@ python -B integration/package.py $src "$dir/larp.zip"
 
 Windows 分开执行测试、核心和 Kerosene 构建。启动器内嵌核心的着色器，等核心和插件传输校验通过后打包。三个 Rust 缓存仅用于依赖，首次构建或工具链变更可能需要重新编译。版本脚本会在上游清单和锁文件上补齐签名验证的两个直接依赖，其余手动修改仍触发保护。
 
-发布成功后，GitHub 的 `vodka-mirror` 环境只允许 main 使用。镜像任务对正式 Release 的版本、大小和 GitHub 文件摘要签名，将签名清单推送给仅能执行接收脚本的 SSH 账号。服务器验证 Ed25519 签名后按需从固定的 GitHub Release 分段获取缺失的大文件，失败时由同一条 SSH 连接补发。大小和 SHA-256 全部匹配后才原子替换 [版本清单](https://codex-reset.opentunnel.asia/vodka-updates/index.json)。保留最近 10 版 ZIP、安装包和校验文件。清单列出 GitHub 最近 100 条发布中的稳定整合版，更早的镜像文件缺失时客户端按签名哈希从 GitHub 下载。清单不可用时回退至原 GitHub 更新流程。
+从 1.0.10 开始，Windows 启动器仅通过腾讯云[签名清单](https://codex-reset.opentunnel.asia/vodka-updates/index.json)检查新版本、列出可回退版本和下载更新。启动器验证 Ed25519 签名，按已确认的版本、大小和 SHA-256 校验安装包。网络请求不跟随重定向，临时连接问题会重试一次。若服务不可用或清单落后，启动器显示错误。旧版客户端可用新版 VODKA-Setup.exe 覆盖安装。
+
+后台仍使用 GitHub Actions 构建并发布。只有 main 可使用 vodka-mirror 环境。发布任务对最新 10 个稳定整合版的版本、大小和文件摘要签名，使用受限的 SSH 会话向腾讯云推送清单和缺少的文件。源站只通过该会话接收文件，验证签名、大小及 SHA-256，所有文件齐全后原子替换清单，再清理过期文件。清单仅列出源站保留的版本。
 
 部署时将 [接收脚本](mirror/receive.py) 放在源站的 `/usr/local/lib/vodka-receive.py`，仅 root 能修改，依赖 Python 3.11+ 和 cryptography。专用账号 `vodka-publish` 仅可写入 `/srv/vodka-updates`，使用 root 管理的 authorized_keys 和 `restrict,command="/usr/bin/timeout 1200 /usr/bin/python3 -I /usr/local/lib/vodka-receive.py"`。在对应 TLS 虚拟主机包含 [Nginx 片段](mirror/nginx.conf)。环境密钥为 MIRROR_HOST、MIRROR_KNOWN_HOSTS（别名 vodka-origin）、MIRROR_SSH_KEY 和 MIRROR_SIGNING_KEY（Ed25519 PEM）。密钥不进入安装包和构建任务。变更签名公钥须同步接收端与启动器并安排旧客户端过渡。
 

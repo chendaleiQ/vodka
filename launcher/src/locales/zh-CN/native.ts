@@ -124,8 +124,6 @@ const messages: Record<string, string> = {
   'Choose an older integrated VODKA release': '请选择更早的 VODKA 整合版。',
   'Unexpected release host': '版本信息来源与预期不符。',
   'Release response exceeds size limit': '服务器返回的版本信息过大。',
-  'Checking GitHub for releases': '无法从 GitHub 获取版本信息',
-  'Parsing GitHub release metadata': '无法解析 GitHub 的版本信息',
   'Expected a stable release': '需要稳定版。',
   'Unexpected release page': '版本发布页地址与预期不符。',
   'The selected release changed or could not be verified. Check for updates and try again.': '所选版本已变更或无法验证。请重新检查更新，确认版本后再试。',
@@ -272,8 +270,6 @@ const formatted: readonly [RegExp, string][] = [
   [/^Update download returned HTTP (.+)$/, '更新包下载失败，服务器返回 HTTP $1。'],
   [/^SHA-256 mismatch for (.+): expected (\S+), got (\S+)$/, '$1 的 SHA-256 校验失败。预期值为 $2，实际值为 $3。'],
   [/^VODKA v([\d.]+) is already up to date$/, 'VODKA v$1 已是最新版本。'],
-  [/^GitHub returned HTTP (.+)$/, '获取版本信息失败，GitHub 返回 HTTP $1。'],
-  [/^Requested (.+), but GitHub returned (.+)$/, '请求的版本是 $1，GitHub 返回的却是 $2。'],
   [/^(v[\d.]+) is missing (.+)$/, '版本 $1 缺少 $2。'],
   [/^Ambiguous release asset (.+)$/, '发布文件 $1 的名称不唯一或大小写不符。'],
   [/^Unexpected (.+) URL for (v[\d.]+)$/, '版本 $2 中 $1 的下载地址与预期不符。'],
@@ -395,8 +391,25 @@ function shaderMessage(text: string): string | undefined {
   }
 }
 
+const updateFailures: Record<string, string> = {
+  'timed out': '请求超时',
+  'connection failed': '连接失败',
+  'invalid signed index': '更新清单验证失败',
+  'index behind installed version': '清单版本低于已安装版本',
+  'version missing': '找不到指定版本',
+  'unexpected response': '响应异常',
+}
+
+function updateFailure(reason: string): string {
+  if (/^HTTP \d{3}$/.test(reason)) return '返回 ' + reason
+  return Object.hasOwn(updateFailures, reason) ? updateFailures[reason] : reason
+}
+
 function message(text: string, t: (key: string) => string): string | undefined {
   if (Object.hasOwn(messages, text)) return messages[text]
+  if (Object.hasOwn(updateFailures, text)) return updateFailures[text]
+  const update = /^Update check failed \(Tencent Cloud: ([^,)]+)\)$/.exec(text)
+  if (update) return '检查更新失败。腾讯云' + updateFailure(update[1]) + '。'
   if (!text.includes(': ')) {
     for (const [prefix, label] of saveContexts) {
       if (text.startsWith(prefix)) return label + '：' + text.slice(prefix.length)

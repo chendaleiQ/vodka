@@ -7,6 +7,8 @@ const ROOT: &str = "https://codex-reset.opentunnel.asia/vodka-updates";
 const PUBLIC_KEY: &str = "33b138476fce9fad82cbae1f60e84d80ad5858e796d9e9c4881ef760e8302f13";
 const MAX_INDEX: u64 = 8 * 1024 * 1024;
 
+const SOURCE: &str = "Tencent Cloud";
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Envelope {
@@ -86,58 +88,77 @@ fn verify(text: &str, key: &[u8]) -> Result<Vec<UpdateInfo>> {
             } else {
                 release.name
             },
-            release_url: format!("https://github.com/{REPO}/releases/tag/{tag}"),
             notes: release.notes,
-            asset_url: Some(format!("{ROOT}/{tag}/{ASSET_NAME}")),
             asset_size: Some(release.size),
-            checksums_url: Some(format!("{ROOT}/{tag}/{CHECKSUMS_NAME}")),
-            source: "Tencent Cloud".into(),
-            signed_sha256: Some(release.sha256),
+            source: SOURCE,
+            signed_sha256: release.sha256,
         });
     }
     Ok(releases)
 }
 
-pub(super) fn fetch() -> Result<Vec<UpdateInfo>> {
-    let url = format!("{ROOT}/index.json");
-    let response = http_client(Duration::from_secs(6))?
-        .get(&url)
-        .header(reqwest::header::CACHE_CONTROL, "no-cache")
-        .send()?;
-    ensure!(
-        response.status() == reqwest::StatusCode::OK && response.url().as_str() == url,
-        "Unexpected update index response"
-    );
-    let mut text = String::new();
-    response.take(MAX_INDEX + 1).read_to_string(&mut text)?;
-    ensure!(
-        text.len() as u64 <= MAX_INDEX,
-        "Release response exceeds size limit"
-    );
-    verify(&text, &hex::decode(PUBLIC_KEY)?)
+// Both the manifest and the package stay on this HTTPS origin. Never
+// follow a redirect to a login page, proxy or third-party download host.
+fn get(url: &str, timeout: Duration) -> Result<reqwest::blocking::Response> {
+    for retry in [false, true] {
+        let mut builder = reqwest::blocking::Client::builder()
+            .connect_timeout(Duration::from_secs(8))
+            .timeout(timeout)
+            .redirect(reqwest::redirect::Policy::none())
+            .user_agent(format!("VODKA-Launcher/{CURRENT_VERSION}"));
+        if retry {
+            // Some networks advertise IPv6 but cannot reach the TLS endpoint.
+            builder = builder.local_address(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED));
+        }
+        let result = builder
+            .build()
+            .map_err(|_| anyhow!("connection failed"))?
+            .get(url)
+            .header(reqwest::header::CACHE_CONTROL, "no-cache")
+            .send();
+        match result {
+            Err(e) if !retry && (e.is_timeout() || e.is_connect()) => continue,
+            Err(e) if e.is_timeout() => bail!("timed out"),
+            Err(_) => bail!("connection failed"),
+            Ok(response) => {
+                let status = response.status();
+                if !retry
+                    && (status.is_server_error() || status == reqwest::StatusCode::REQUEST_TIMEOUT)
+                {
+                    continue;
+                }
+                ensure!(
+                    status == reqwest::StatusCode::OK,
+                    "HTTP {}",
+                    status.as_u16()
+                );
+                ensure!(response.url().as_str() == url, "unexpected response");
+                return Ok(response);
+            }
+        }
+    }
+    unreachable!()
 }
 
-// Retry only the same archive. GitHub checksums must never replace a signed digest.
-pub(super) fn download<T>(
-    info: &UpdateInfo,
-    mut attempt: impl FnMut(&str, &str) -> Result<T>,
-) -> Result<T> {
-    let tag = format!("v{}", info.latest_version);
-    let url = format!("{ROOT}/{tag}/{ASSET_NAME}");
-    ensure!(
-        history::stable(&tag).is_some() && info.asset_url.as_ref() == Some(&url),
-        "Unexpected mirror asset"
-    );
-    let hash = info
-        .signed_sha256
-        .as_deref()
-        .context("Missing signed digest")?;
-    attempt(&url, hash).or_else(|_| {
-        attempt(
-            &format!("https://github.com/{REPO}/releases/download/{tag}/{ASSET_NAME}"),
-            hash,
-        )
-    })
+pub(super) fn fetch() -> Result<Vec<UpdateInfo>> {
+    let response = get(&format!("{ROOT}/index.json"), Duration::from_secs(12))?;
+    let mut text = String::new();
+    response
+        .take(MAX_INDEX + 1)
+        .read_to_string(&mut text)
+        .map_err(|_| anyhow!("unexpected response"))?;
+    ensure!(text.len() as u64 <= MAX_INDEX, "unexpected response");
+    verify(&text, &hex::decode(PUBLIC_KEY)?).map_err(|_| anyhow!("invalid signed index"))
+}
+
+fn archive_url(version: &str) -> Result<String> {
+    let tag = format!("v{version}");
+    ensure!(history::stable(&tag).is_some(), "Unexpected mirror asset");
+    Ok(format!("{ROOT}/{tag}/{ASSET_NAME}"))
+}
+
+pub(super) fn archive(version: &str) -> Result<reqwest::blocking::Response> {
+    get(&archive_url(version)?, Duration::from_secs(300))
 }
 
 #[cfg(test)]
@@ -170,13 +191,9 @@ mod tests {
         let (mut index, key) = signed(json!([release("v1.0.10"), release("v1.0.2")]));
         let raw = index.to_string();
         let releases = verify(&raw, &key).unwrap();
-        assert_eq!(releases[0].source, "Tencent Cloud");
+        assert_eq!(releases[0].source, SOURCE);
         assert_eq!(releases[0].latest_version, "1.0.10");
         assert_eq!(releases[1].notes, "测试\n说明");
-        assert_eq!(
-            releases[1].release_url,
-            format!("https://github.com/{REPO}/releases/tag/v1.0.2")
-        );
         assert!(verify(&raw, &hex::decode(PUBLIC_KEY).unwrap()).is_err());
         assert!(verify(&raw.replace("更新", "更改"), &key).is_err());
         let mut altered = index.clone();
@@ -191,6 +208,50 @@ mod tests {
             index["signature"] = json!(invalid);
             assert!(verify(&index.to_string(), &key).is_err());
         }
+    }
+
+    #[test]
+    fn only_canonical_integrated_versions_can_form_a_download_url() {
+        assert_eq!(
+            archive_url("1.0.10").unwrap(),
+            format!("{ROOT}/v1.0.10/vodka-win64.zip")
+        );
+        for value in [
+            "0.7.6",
+            "1.2.3-beta",
+            "1.0.1/../",
+            "1.0.1?other",
+            "https://example.org",
+        ] {
+            assert!(archive_url(value).is_err());
+        }
+    }
+
+    #[test]
+    fn requests_reject_redirects_and_retry_a_temporary_server_failure() {
+        use std::net::TcpListener;
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/index.json", server.local_addr().unwrap());
+        let serving = std::thread::spawn(move || {
+            for status in ["503 Unavailable", "200 OK", "302 Found"] {
+                let (mut stream, _) = server.accept().unwrap();
+                let mut reader = std::io::BufReader::new(&mut stream);
+                let mut line = String::new();
+                while std::io::BufRead::read_line(&mut reader, &mut line).unwrap() > 0 {
+                    if line == "\r\n" {
+                        break;
+                    }
+                    line.clear();
+                }
+                write!(stream, "HTTP/1.1 {status}\r\nLocation: /unexpected\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+            }
+        });
+        get(&url, Duration::from_secs(3)).unwrap();
+        assert_eq!(
+            get(&url, Duration::from_secs(3)).unwrap_err().to_string(),
+            "HTTP 302"
+        );
+        serving.join().unwrap();
     }
 
     #[test]
@@ -225,37 +286,23 @@ mod tests {
     }
 
     #[test]
-    fn fallback_keeps_signed_size_and_hash_and_retries_only_the_same_tag() {
+    fn signed_size_and_digest_are_required_for_the_download() {
         let (index, key) = signed(json!([release("v1.0.2")]));
-        let mut info = verify(&index.to_string(), &key).unwrap().remove(0);
+        let info = verify(&index.to_string(), &key).unwrap().remove(0);
         let dir = tempfile::tempdir().unwrap();
-        let read = |data: &[u8], hash: &str| receive_zip(data, dir.path(), 3, hash, |_| {});
-        let mut urls = vec![];
-        let file = download(&info, |url, hash| {
-            urls.push(url.to_owned());
-            read(if urls.len() == 1 { b"bad" } else { b"abc" }, hash)
-        })
-        .unwrap();
-        assert_eq!(fs::read(file.path()).unwrap(), b"abc");
-        assert_eq!(
-            urls,
-            [
-                format!("{ROOT}/v1.0.2/{ASSET_NAME}"),
-                format!("https://github.com/{REPO}/releases/download/v1.0.2/{ASSET_NAME}")
-            ]
-        );
+        let read = |bytes: &[u8]| {
+            receive_zip(
+                bytes,
+                dir.path(),
+                info.asset_size.unwrap(),
+                &info.signed_sha256,
+                |_| {},
+            )
+        };
+        assert_eq!(fs::read(read(b"abc").unwrap().path()).unwrap(), b"abc");
         for bytes in [b"ab".as_slice(), b"abcd", b"bad"] {
-            assert!(download(&info, |_, hash| read(bytes, hash)).is_err());
+            assert!(read(bytes).is_err());
         }
-        let mut attempts = 0;
-        download(&info, |_, hash| {
-            attempts += 1;
-            read(b"abc", hash)
-        })
-        .unwrap();
-        assert_eq!(attempts, 1);
-        info.asset_url = Some(format!("{ROOT}/v1.0.2/{ASSET_NAME}?other"));
-        assert!(download::<()>(&info, |_, _| panic!("unexpected request")).is_err());
     }
 
     #[test]
@@ -274,7 +321,7 @@ mod tests {
                 archive,
                 dir.path(),
                 info.asset_size.unwrap(),
-                info.signed_sha256.as_deref().unwrap(),
+                &info.signed_sha256,
                 |_| {},
             )
             .with_context(|| tag.clone())?;

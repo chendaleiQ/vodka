@@ -959,7 +959,8 @@ test('Play: the first shader scan line is not shown as raw tool output', async (
 test('Updater: a failed download is not shown as a download in progress', async () => {
   // main.rs formats the context chain as "outer: cause" in its IPC reply.
   const contexts = [...read('../src-tauri/src/updater.rs').matchAll(/\.context\("(Downloading [^"]+)"\)/g)].map(match => match[1])
-  assert.ok(contexts.includes('Downloading SHA256SUMS.txt') && contexts.includes('Downloading vodka-win64.zip'))
+  // The signed index supplies the digest. The ZIP is the only separate download.
+  assert.deepEqual(contexts, ['Downloading vodka-win64.zip'])
   const cause = 'error sending request for url (https://example.invalid/file)'
   for (const code of languages) {
     await setLanguage(code, null)
@@ -984,15 +985,17 @@ test('key capture distinguishes numpad digits and respects layout letters', () =
   ]) assert.equal(token({ code, key }), expected, code)
 })
 
-// The updater's progress lines reach the update banner as English text over IPC.
-// Read them from the native source so a pattern here cannot drift from what is sent.
+// The launcher starts the checking stage locally. Later stages arrive over IPC.
 function updaterProgress() {
   const updater = read('../src-tauri/src/updater.rs')
   const lines = [...updater.matchAll(/emit_progress\(\s*app,\s*"(\w+)",\s*(?:format!\(\s*)?"([^"]+)"/g)]
     .map(([, stage, message]) => ({ stage, message }))
   assert.equal(lines.length, [...updater.matchAll(/emit_progress\(\s*app\s*,/g)].length, 'unrecognized updater progress line')
+  const checking = read('../src/updates.ts').match(/state\.updateProgress = \{ stage: 'checking', message: '([^']+)'/)
+  assert.ok(checking, 'missing initial update status')
+  lines.push({ stage: 'checking', message: checking[1] })
   for (const stage of ['checking', 'downloading', 'verifying', 'installing', 'restarting']) {
-    assert.ok(lines.some(line => line.stage === stage), 'no ' + stage + ' line found in updater.rs')
+    assert.ok(lines.some(line => line.stage === stage), 'no ' + stage + ' progress line found')
   }
   return lines
 }
@@ -1045,6 +1048,39 @@ test('Simplified Chinese covers fixed native validation, update, installation an
   await setLanguage('en', null)
 })
 
+test('update hints in every language name only Tencent Cloud', async () => {
+  for (const code of [...languages, 'en']) {
+    await setLanguage(code, null)
+    for (const label of [
+      t('Check for updates (Tencent Cloud)'),
+      t('VODKA v{0} — check for updates (Tencent Cloud)', '1.0.9'),
+    ]) {
+      assert.ok(label.includes(t('Tencent Cloud')), code)
+      assert.doesNotMatch(label, /GitHub|gtahub/i, code)
+    }
+  }
+})
+
+test('Simplified Chinese explains Tencent Cloud update failures and retains HTTP codes', async () => {
+  await setLanguage('zh-CN', null)
+  for (const [reason, expected] of [
+    ['timed out', '请求超时'],
+    ['connection failed', '连接失败'],
+    ['HTTP 403', '返回 HTTP 403'],
+    ['HTTP 502', '返回 HTTP 502'],
+    ['invalid signed index', '更新清单验证失败'],
+    ['unexpected response', '响应异常'],
+    ['index behind installed version', '清单版本低于已安装版本'],
+    ['version missing', '找不到指定版本'],
+  ]) {
+    const source = `Update check failed (Tencent Cloud: ${reason})`
+    assert.equal(backendText(source), '检查更新失败。腾讯云' + expected + '。')
+  }
+  await setLanguage('en', null)
+  const source = 'Update check failed (Tencent Cloud: timed out)'
+  assert.equal(backendText(source), source)
+})
+
 test('Simplified Chinese keeps error context, paths, hashes and recovery instructions intact', async () => {
   await setLanguage('auto', 'zh-Hans-CN')
   const path = 'D:\\Games (SSD)\\我的游戏\\launcher-config.json'
@@ -1057,8 +1093,6 @@ test('Simplified Chinese keeps error context, paths, hashes and recovery instruc
     ['Backup at ' + saves + ' is incomplete. Expected 7 slots, found 3.', ['备份不完整', saves, '7 个存档位', '3 个']],
     ['Restoring backup from ' + saves + ': Installing the restored saves failed (error 5). Restore your previous saves from ' + previous,
       ['无法还原备份', saves, '还原失败', 'error 5', '恢复原有存档', previous]],
-    ['GitHub returned HTTP 403 Forbidden', ['获取版本信息失败', 'GitHub', '403 Forbidden']],
-    ['Requested v1.0.1, but GitHub returned v1.0.2', ['请求', 'v1.0.1', 'v1.0.2']],
     ['SHA-256 mismatch for vodka-win64.zip: expected 01abcd, got 002233', ['校验失败', 'vodka-win64.zip', '01abcd', '002233']],
     ['A launcher backup already exists at ' + backup + '. Close all VODKA windows, wait for the old launcher to exit, then reopen VODKA and retry.', [backup, '关闭所有', '重试']],
     ['Reading ' + path + ': expected value at line 11 column 3\n' + path, ['无法读取', path, '第 11 行第 3 列', '缺少有效值', '\n' + path]],

@@ -151,13 +151,10 @@ export interface UpdateInfo {
   latestVersion: string
   updateAvailable: boolean
   releaseName: string
-  releaseUrl: string
   notes: string
-  assetUrl: string | null
   assetSize: number | null
-  checksumsUrl: string | null
-  signedSha256: string | null
-  source?: string
+  signedSha256: string
+  source: 'Tencent Cloud'
 }
 
 export interface UpdateProgress {

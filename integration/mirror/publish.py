@@ -11,6 +11,7 @@ import sys
 
 ROOT = 'https://codex-reset.opentunnel.asia/vodka-updates'
 REPO = 'chendaleiQ/vodka'
+KEEP = 10  # Matches the origin's retention. Every advertised version must be downloadable.
 ASSETS = {'vodka-win64.zip': ('size', 'sha256'), 'VODKA-Setup.exe': ('setup_size', 'setup_sha256'),
           'SHA256SUMS.txt': (None, 'sums_sha256')}
 TAG = re.compile(r'v1\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})')
@@ -44,8 +45,11 @@ def manifest(releases):
             assets[f'{tag}/{name}'] = (asset['size'], row[digest])
         records[version] = row
     require(0 < len(records) <= 100, 'No stable releases or too many releases')
-    rows = [records[key] for key in sorted(records, reverse=True)]
-    return dict(schema=1, releases=rows), assets
+    rows = [records[key] for key in sorted(records, reverse=True)[:KEEP]]
+    kept = {row['tag'] for row in rows}
+    return dict(schema=1, releases=rows), {
+        path: value for path, value in assets.items() if path.split('/')[0] in kept
+    }
 
 
 def sign(doc, key):

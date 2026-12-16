@@ -19,8 +19,8 @@ JA_EXTRAS = {
     'Delete clears this binding.': 'Delete キーでこの割り当てを解除します。',
     'Bind Delete key': 'Delete キーを割り当てる',
     'Tencent Cloud': 'Tencent Cloud',
-    'Check for updates (Tencent Cloud → GitHub)': '更新を確認 (Tencent Cloud → GitHub)',
-    'VODKA v{0} — check for updates (Tencent Cloud → GitHub)': 'VODKA v{0} — 更新を確認 (Tencent Cloud → GitHub)',
+    'Check for updates (Tencent Cloud)': '更新を確認 (Tencent Cloud)',
+    'VODKA v{0} — check for updates (Tencent Cloud)': 'VODKA v{0} — 更新を確認 (Tencent Cloud)',
 }
 NATIVE = 'launcher/src/locales/zh-CN/native.ts'
 CONTROL = re.compile(r'[\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069]')

@@ -24,6 +24,14 @@ class MirrorTests(unittest.TestCase):
         self.assertEqual([r['tag'] for r in doc['releases']], ['v1.0.10', 'v1.0.9'])
         self.assertEqual(len(files), 6)
 
+    def test_index_only_offers_archives_kept_on_tencent_cloud(self):
+        doc, assets = publish.manifest([release(f'v1.0.{i}') for i in range(12)])
+        self.assertEqual([row['tag'] for row in doc['releases']],
+                         [f'v1.0.{i}' for i in range(11, 1, -1)])
+        self.assertEqual(len(assets), 30)
+        self.assertNotIn('v1.0.1/vodka-win64.zip', assets)
+        self.assertIn('v1.0.11/vodka-win64.zip', assets)
+
     def test_bad_or_ambiguous_release_cannot_be_signed(self):
         for field, value in [('size', 0), ('digest', None), ('state', 'new'),
                              ('browser_download_url', 'https://example.org/file')]:

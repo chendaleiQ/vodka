@@ -12,6 +12,8 @@ import { views } from './views'
 import { invoke } from '@tauri-apps/api/core'
 
 const laterKey = 'vodka.updateLater'
+let pendingCheck: Promise<void> | undefined
+let manualCheckPending = false
 
 function dismissUpdate(): void {
   const version = state.updateInfo?.latestVersion
@@ -41,7 +43,7 @@ function updateMenu(): string {
       <p>${tx('Download {0} and extract it into a new folder.', state.boot.platform.archive)}</p>
       <button type="button" data-action="open-link" data-link="releases">${icons.download}${tx('Open releases')}</button>` : `
       <button type="button" data-action="review-update" id="menu-update" hidden></button>
-      <button type="button" data-action="check-update" id="menu-check" title="${tx('Check for updates (Tencent Cloud → GitHub)')}">${icons.refresh}${tx('Check for updates')}</button>
+      <button type="button" data-action="check-update" id="menu-check" title="${tx('Check for updates (Tencent Cloud)')}">${icons.refresh}${tx('Check for updates')}</button>
       <button type="button" data-action="previous-versions" id="menu-versions" aria-haspopup="dialog">${icons.revert}${tx('Other versions')}</button>
       <p role="status" id="update-result" hidden></p>`}
     </div>`
@@ -62,7 +64,7 @@ function drawUpdateUi(): void {
     rail.innerHTML = `<bdi dir="ltr" class="rail-update-ver">v${esc(version)}</bdi><span class="rail-update-label">${esc(label)}</span>
       ${available ? `<span class="compact-update">${icons.download}<bdi dir="ltr">v${esc(available.latestVersion)}</bdi></span>` : ''}`
     rail.title = !available && !state.updateInstalling && !state.updateChecking && state.boot.platform?.updateMode !== 'manual'
-      ? t('VODKA v{0} — check for updates (Tencent Cloud → GitHub)', version)
+      ? t('VODKA v{0} — check for updates (Tencent Cloud)', version)
       : `VODKA v${version} · ${label}`
     rail.setAttribute('aria-label', rail.title)
   }
@@ -73,7 +75,7 @@ function drawUpdateUi(): void {
     if (available) review.innerHTML = icons.download + tx('Update v{0}', available.latestVersion)
   }
   const check = el<HTMLButtonElement>('menu-check')
-  if (check) check.setAttribute('aria-disabled', String(state.updateChecking || state.updateInstalling))
+  if (check) check.setAttribute('aria-disabled', String(manualCheckPending || state.updateInstalling))
   const versions = el<HTMLButtonElement>('menu-versions')
   if (versions) versions.disabled = updateBusy()
   const progress = el('update-progress')
@@ -138,24 +140,36 @@ function showCheckResult(text: string, error = false, pending = false): void {
 
 async function checkForUpdates(manual: boolean): Promise<void> {
   if (state.boot?.platform?.updateMode === 'manual') return
-  if (state.updateChecking || state.updateInstalling || (!manual && state.updateInfo)) return
+  if (state.updateInstalling || manualCheckPending || (!manual && (state.updateChecking || state.updateInfo))) return
+  // A click during the startup check asks for feedback on that same request.
+  manualCheckPending = manual
   state.updateChecking = true
   if (manual) showCheckResult(t('Checking…'), false, true)
   drawUpdateUi()
+  if (pendingCheck) return pendingCheck
+  pendingCheck = runUpdateCheck()
+  try {
+    await pendingCheck
+  } finally {
+    pendingCheck = undefined
+    manualCheckPending = false
+    state.updateChecking = false
+    drawUpdateUi()
+  }
+}
+
+async function runUpdateCheck(): Promise<void> {
   try {
     const info = await invoke<UpdateInfo>('check_update')
     state.updateInfo = info
     if (!state.dismissedVersion) {
       try { state.dismissedVersion = localStorage.getItem(laterKey) ?? '' } catch { /* session only */ }
     }
-    if (manual) showCheckResult(info.updateAvailable
+    if (manualCheckPending) showCheckResult(info.updateAvailable
       ? t('VODKA {0} is available', info.latestVersion)
       : t("You're up to date"))
   } catch (error) {
-    if (manual) showCheckResult(backendText(String(error)), true)
-  } finally {
-    state.updateChecking = false
-    drawUpdateUi()
+    if (manualCheckPending) showCheckResult(backendText(String(error)), true)
   }
 }
 
@@ -170,7 +184,7 @@ function showUpdate(): void {
   const dialog = document.createElement('dialog')
   dialog.className = 'version-picker'
   dialog.setAttribute('aria-labelledby', 'version-title')
-  const source = info.source === 'Tencent Cloud' ? t('Tencent Cloud') : 'GitHub · chendaleiQ/vodka'
+  const source = t('Tencent Cloud')
   const size = info.assetSize ? ` · ${formatBytes(info.assetSize)}` : ''
   dialog.innerHTML = `
     <h2 id="version-title">${tx('VODKA {0} is available', info.latestVersion)}${esc(size)}</h2>
@@ -282,8 +296,11 @@ async function showPreviousVersions(): Promise<void> {
         void installUpdate(selected, true)
       }
     }
-  } catch {
-    status.textContent = t('Could not load previous versions. Check your connection and try again.')
+  } catch (error) {
+    const reason = String(error)
+    status.textContent = reason.startsWith('Update check failed (Tencent Cloud: ')
+      ? backendText(reason)
+      : t('Could not load previous versions. Check your connection and try again.')
   }
 }
 

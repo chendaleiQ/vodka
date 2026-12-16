@@ -24,9 +24,10 @@ class OriginTests(unittest.TestCase):
         self.enterContext(patch.object(receive, 'KEY', key))
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
 
-    def index(self, patch_number, content=b'abc'):
+    def index(self, patch_number, content=b'abc', sums=b'abc'):
         sha = hashlib.sha256(content).hexdigest()
-        item = dict(tag=f'v1.0.{patch_number}', sha256=sha, setup_sha256=sha, sums_sha256=sha,
+        item = dict(tag=f'v1.0.{patch_number}', sha256=sha, setup_sha256=sha,
+                    sums_sha256=hashlib.sha256(sums).hexdigest(),
                     size=len(content), setup_size=len(content), name='test', notes='')
         payload = json.dumps(dict(schema=1, releases=[item]))
         signature = self.key.sign(payload.encode()).hex()
@@ -54,36 +55,38 @@ class OriginTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.push(self.index(2, b'xyz'))
 
-    def test_interrupted_range_resumes_at_first_missing_byte_and_checks_digest(self):
-        from urllib.parse import urlsplit
-        ranges = []
+    def test_large_assets_arrive_over_the_same_stream_and_retry_only_missing_files(self):
+        content = bytes(range(256)) * 4096 + b'end'
+        index = self.index(1, content)
+        length = f'{len(content)}\n'.encode()
+        directory = self.root / 'v1.0.1'
+        # A disconnect partway through a large file must leave no partial download.
+        with self.assertRaises(ValueError):
+            self.push(index + length + content[:-1])
+        self.assertEqual(list(directory.iterdir()), [])
+        self.assertFalse((self.root / 'index.json').exists())
 
-        class Partial:
-            status = 206
+        # Deliver both binaries and the small checksum file on one bounded stream.
+        with tempfile.TemporaryFile() as stream:
+            stream.write(index)
+            for _ in range(2):
+                stream.write(length)
+                stream.write(content)
+            stream.write(b'3\nabc')
+            stream.seek(0)
+            output = io.StringIO()
+            receive.sync(self.root, stream, output)
+            self.assertEqual(stream.read(), b'')
+        self.assertEqual(output.getvalue().splitlines(), [
+            'v1.0.1/vodka-win64.zip', 'v1.0.1/VODKA-Setup.exe', 'v1.0.1/SHA256SUMS.txt', 'OK'])
+        self.assertEqual((directory / 'vodka-win64.zip').read_bytes(), content)
+        setup = directory / 'VODKA-Setup.exe'
+        self.assertEqual(setup.read_bytes(), content)
+        self.assertEqual(self.push(index), 'OK\n')
 
-            def request(self, method, url, headers):
-                ranges.append(headers['Range'])
-                self.start = int(ranges[-1][6:-2])
-                self.data = b'a' if not self.start else b'bc'
-
-            def getresponse(self):
-                return self
-
-            def getheader(self, name):
-                return f'bytes {self.start}-2/3'
-
-            def read1(self, size):
-                chunk, self.data = self.data, b''
-                return chunk
-
-            def close(self):
-                pass
-
-        url = urlsplit('https://release-assets.githubusercontent.com/fixture')
-        with patch.object(receive, 'release_target', return_value=url), \
-                patch.object(receive.http.client, 'HTTPSConnection', side_effect=lambda *a, **k: Partial()):
-            args = ('v1.0.1/vodka-win64.zip', 3)
-            self.assertEqual(receive.fetch_asset(*args, hashlib.sha256(b'abc').hexdigest()), b'abc')
-            self.assertEqual(ranges, ['bytes=0-2', 'bytes=1-2'])
-            with self.assertRaises(ValueError):
-                receive.fetch_asset(*args, '0' * 64)
+        setup.unlink()
+        with self.assertRaises(ValueError):
+            self.push(index + length + content[:-1] + b'?')
+        self.assertFalse(setup.exists())
+        self.assertEqual(self.push(index + length + content), 'v1.0.1/VODKA-Setup.exe\nOK\n')
+        self.assertEqual(setup.read_bytes(), content)

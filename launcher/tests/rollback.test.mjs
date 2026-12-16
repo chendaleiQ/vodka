@@ -9,11 +9,12 @@ import { launcherScript, statements } from './launcher-source.mjs'
 // opening native dialogs, or starting a process. Replace only their host APIs.
 const names = ['bindDialogKeys', 'confirmSection', 'resetActiveSettingsTab', 'drawUpdateUi', 'showCheckResult',
   'releaseSummary', 'showUpdate', 'dismissUpdate', 'updateBusy', 'showPreviousVersions', 'installUpdate',
-  'isBusyProcess', 'checkForUpdates', 'updateLocksClose',
+  'isBusyProcess', 'checkForUpdates', 'runUpdateCheck', 'updateLocksClose',
   'setUpdateEditingLocked', 'pickPath', 'changePath', 'savePath', 'flushPendingWrites', 'saveConfig', 'reportSaveFailure']
 const handlers = statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text))
 assert.equal(handlers.length, names.length)
-const script = new Script(launcherScript("const laterKey = 'vodka.updateLater'\n" + handlers.map(node => node.getText().replace(/^export /, '')).join('\n')), { filename: 'launcher:updater' })
+const updateState = statements.filter(node => node.getSourceFile().fileName === 'updates.ts' && ts.isVariableStatement(node))
+const script = new Script(launcherScript([...updateState, ...handlers].map(node => node.getText().replace(/^export /, '')).join('\n')), { filename: 'launcher:updater' })
 const releases = [
   { latestVersion: '0.6.2', assetSize: 123, signedSha256: 'ab'.repeat(32) },
   { latestVersion: '0.5.5', assetSize: 456, signedSha256: 'cd'.repeat(32) },
@@ -130,7 +131,7 @@ test('approval pins the selected tag across a concurrent latest check and waits 
   assert.equal(s.focus, dialog.cancel)
   dialog.next.click(2) // second half of double click is not confirmation
   assert.equal(dialog.open, true)
-  s.requests[0].resolve({ updateAvailable: true, latestVersion: '0.7.0', assetSize: 789, signedSha256: null })
+  s.requests[0].resolve({ updateAvailable: true, latestVersion: '0.7.0', assetSize: 789, signedSha256: 'ef'.repeat(32) })
   await latest
   dialog.picker.value = '0.6.2'
   for (const [key, repeat, suppressed] of [['Enter', true, true], [' ', true, true], ['Enter', false, false], ['Escape', true, false]]) {
@@ -161,7 +162,7 @@ test('approval pins the selected tag across a concurrent latest check and waits 
   const forward = s.installUpdate(s.updateInfo)
   await tick()
   assert.deepEqual({ ...s.requests[3].args.approval }, {
-    tag: 'v0.7.0', rollback: false, assetSize: 789, signedSha256: null,
+    tag: 'v0.7.0', rollback: false, assetSize: 789, signedSha256: 'ef'.repeat(32),
   })
   s.requests[3].resolve({})
   await forward
@@ -188,6 +189,14 @@ test('failed and empty histories never expose an install action and can be retri
   s.requests[0].reject('offline')
   await failed
   assert.match(s.dialog.status.textContent, /Could not load/)
+  assert.equal(s.dialog.next.hidden, true)
+  s.dialog.cancel.click()
+  const unavailable = s.showPreviousVersions()
+  const reason = 'Update check failed (Tencent Cloud: timed out)'
+  s.backendText = text => 'translated ' + text
+  s.requests.at(-1).reject(reason)
+  await unavailable
+  assert.equal(s.dialog.status.textContent, 'translated ' + reason)
   assert.equal(s.dialog.next.hidden, true)
   s.dialog.cancel.click()
   const empty = await open(s, [])
@@ -224,7 +233,7 @@ test('a failed runner save cannot redirect a later update or unrelated write', a
   assert.equal(s.requests[2].args.config.paths.larpExe, core)
   s.requests[2].resolve()
   await unrelated
-  const update = s.installUpdate({ latestVersion: '0.7.0', assetSize: 789, signedSha256: null })
+  const update = s.installUpdate({ latestVersion: '0.7.0', assetSize: 789, signedSha256: 'ef'.repeat(32) })
   await tick()
   assert.equal(s.requests[3].command, 'install_update')
   assert.equal(s.requests[3].args.larpExe, core)
@@ -345,7 +354,7 @@ test('reset starts on cancel and needs explicit approval for the same section', 
 
 test('forward review guards double clicks, held keys, concurrent work and repeated approval', async () => {
   const s = fixture()
-  s.updateInfo = { latestVersion: '0.7.2', updateAvailable: true, assetSize: 123, signedSha256: null, notes: '## Changes\n- Fix a display issue' }
+  s.updateInfo = { latestVersion: '0.7.2', updateAvailable: true, source: 'Tencent Cloud', assetSize: 123, signedSha256: 'ef'.repeat(32), notes: '## Changes\n- Fix a display issue' }
   s.tx = s.t
   assert.equal(s.releaseSummary(s.updateInfo), 'Fix a display issue')
   for (const lock of ['starting', 'runtimeBusy', 'modsBusy', 'setupBusy', 'updateInstalling', 'updateChecking']) {
@@ -359,7 +368,8 @@ test('forward review guards double clicks, held keys, concurrent work and repeat
   assert.match(dialog.innerHTML, /Fix a display issue/)
   assert.match(dialog.innerHTML, /settings, saves and shader cache are kept/)
   assert.match(dialog.innerHTML, /will verify the download against the SHA-256 checksum/)
-  assert.match(dialog.innerHTML, /GitHub · chendaleiQ\/vodka/)
+  assert.match(dialog.innerHTML, /checksum from Tencent Cloud/)
+  assert.doesNotMatch(dialog.innerHTML, /GitHub/)
   assert.doesNotMatch(dialog.innerHTML, /Verified with SHA-256/)
   let repeats = 0
   for (const key of ['Enter', ' ', 'Escape']) dialog.onkeydown({ key, repeat: true, preventDefault() { repeats++ } })
@@ -378,7 +388,7 @@ test('forward review guards double clicks, held keys, concurrent work and repeat
   assert.equal(s.requests.length, 1)
   assert.equal(s.requests[0].command, 'install_update')
   assert.deepEqual({ ...s.requests[0].args.approval }, {
-    tag: 'v0.7.2', rollback: false, assetSize: 123, signedSha256: null,
+    tag: 'v0.7.2', rollback: false, assetSize: 123, signedSha256: 'ef'.repeat(32),
   })
   s.requests[0].resolve({})
 })
@@ -400,6 +410,55 @@ test('forward approval uses the reviewed digest even if another check replaces t
     tag: 'v1.0.6', rollback: false, assetSize: 123, signedSha256: 'ab'.repeat(32),
   })
   s.requests[0].resolve({})
+})
+
+test('a manual click joins the startup check and shows its result exactly once', async () => {
+  for (const failure of [false, true]) {
+    const s = fixture(true)
+    const check = { setAttribute(key, value) { this[key] = value } }
+    const result = { hidden: true, classList: { toggle(key, value) { result[key] = value } } }
+    let open = true
+    const elements = { 'menu-check': check, 'update-result': result, 'update-menu': { matches: () => open } }
+    s.el = id => elements[id]
+    const startup = s.checkForUpdates(false)
+    assert.equal(check['aria-disabled'], 'false')
+    assert.equal(result.hidden, true)
+    const click = s.checkForUpdates(true)
+    assert.equal(check['aria-disabled'], 'true')
+    assert.equal(result.hidden, false)
+    assert.equal(result.textContent, 'Checking…')
+    await s.checkForUpdates(true)
+    await s.checkForUpdates(false)
+    assert.deepEqual(s.requests.map(r => r.command), ['check_update'])
+    open = !failure
+    if (failure) s.requests[0].reject('offline')
+    else s.requests[0].resolve({ updateAvailable: false })
+    await click
+    assert.equal(result.textContent, failure ? 'offline' : "You're up to date")
+    assert.equal(result.error, failure)
+    assert.deepEqual(s.notices, failure ? ['offline'] : [])
+    await startup
+    assert.equal(check['aria-disabled'], 'false')
+    assert.equal(s.updateChecking, false)
+    open = true
+    const retry = s.checkForUpdates(true)
+    assert.equal(s.requests.length, 2)
+    s.requests[1].resolve({ updateAvailable: true, latestVersion: '1.0.9' })
+    await retry
+    assert.equal(result.textContent, 'VODKA 1.0.9 is available')
+    assert.equal(result.error, false)
+  }
+})
+
+test('a background failure stays silent until the user asks to check', async () => {
+  const s = fixture()
+  const result = { hidden: true, classList: { toggle() {} } }
+  s.el = id => id === 'update-result' ? result : null
+  const startup = s.checkForUpdates(false)
+  s.requests[0].reject('offline')
+  await startup
+  assert.equal(result.hidden, true)
+  assert.deepEqual(s.notices, [])
 })
 
 test('manual checking keeps the trigger focusable, ignores duplicates and shows both versions', async () => {

@@ -8,7 +8,6 @@ use std::{
 };
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter};
@@ -21,9 +20,6 @@ mod history;
 mod install;
 mod mirror;
 pub use history::previous_releases;
-
-// One release channel for the launcher, runner, and bundled mods.
-pub const REPO: &str = "chendaleiQ/vodka";
 
 /// Read the release stamp without executing the configured runtime.
 pub(crate) fn installed_build_id(path: &Path) -> Option<String> {
@@ -42,7 +38,6 @@ pub(crate) fn installed_build_id(path: &Path) -> Option<String> {
 }
 
 pub const ASSET_NAME: &str = "vodka-win64.zip";
-pub const CHECKSUMS_NAME: &str = "SHA256SUMS.txt";
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 const MAX_RELEASE_ZIP: u64 = 256 * 1024 * 1024;
@@ -55,13 +50,10 @@ pub struct UpdateInfo {
     pub latest_version: String,
     pub update_available: bool,
     pub release_name: String,
-    pub release_url: String,
     pub notes: String,
-    pub asset_url: Option<String>,
     pub asset_size: Option<u64>,
-    pub checksums_url: Option<String>,
-    pub source: String,
-    signed_sha256: Option<String>,
+    pub source: &'static str,
+    signed_sha256: String,
 }
 
 /// The review dialog can only narrow the choice made by fresh release metadata.
@@ -72,7 +64,7 @@ pub struct UpdateApproval {
     tag: String,
     rollback: bool,
     asset_size: u64,
-    signed_sha256: Option<String>,
+    signed_sha256: String,
 }
 
 impl UpdateApproval {
@@ -94,27 +86,6 @@ pub struct UpdateProgress {
     pub message: String,
     pub bytes: u64,
     pub total: Option<u64>,
-}
-
-#[derive(Deserialize)]
-struct GitHubRelease {
-    tag_name: String,
-    draft: bool,
-    prerelease: bool,
-    name: Option<String>,
-    body: Option<String>,
-    #[serde(default)]
-    html_url: String,
-    #[serde(default)]
-    assets: Vec<GitHubAsset>,
-}
-
-#[derive(Deserialize)]
-struct GitHubAsset {
-    name: String,
-    browser_download_url: String,
-    #[serde(default)]
-    size: u64,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -223,75 +194,6 @@ pub fn is_newer(current: &str, latest: &str) -> bool {
     }
 }
 
-fn parse_checksum(contents: &str, filename: &str) -> Option<String> {
-    for line in contents.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            continue;
-        }
-        let mut parts = trimmed.split_whitespace();
-        let hash = parts.next()?;
-        let name = parts.next().unwrap_or("").trim_start_matches('*');
-        if hash.len() == 64
-            && hash.bytes().all(|b| b.is_ascii_hexdigit())
-            && (name.eq_ignore_ascii_case(filename)
-                || Path::new(name)
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.eq_ignore_ascii_case(filename)))
-        {
-            return Some(hash.to_ascii_lowercase());
-        }
-    }
-    None
-}
-
-fn allowed_github_url(url: &str) -> bool {
-    let Some(rest) = url.strip_prefix("https://") else {
-        return false;
-    };
-    let Some((host, path)) = rest.split_once('/') else {
-        return false;
-    };
-    match host {
-        "api.github.com" => path
-            .strip_prefix(&format!("repos/{REPO}/releases"))
-            .is_some_and(|suffix| {
-                matches!(suffix, "/latest" | "?per_page=100")
-                    || suffix.strip_prefix("/tags/").and_then(history::stable).is_some()
-            }),
-        "github.com" => path
-            .strip_prefix(&format!("{REPO}/releases/download/"))
-            .and_then(|rest| rest.split_once('/'))
-            .is_some_and(|(tag, name)| {
-                history::stable(tag).is_some() && matches!(name, ASSET_NAME | CHECKSUMS_NAME)
-            }),
-        // GitHub redirects downloads to its signed asset URLs.
-        "objects.githubusercontent.com" | "release-assets.githubusercontent.com" => true,
-        _ => false,
-    }
-}
-
-fn http_client(timeout: Duration) -> Result<Client> {
-    Client::builder()
-        .connect_timeout(Duration::from_secs(15))
-        .timeout(timeout)
-        .redirect(reqwest::redirect::Policy::custom(|attempt| {
-            // The static mirror has no redirects. Only GitHub needs to follow them.
-            if attempt.previous().len() < 10
-                && attempt.previous().first().is_some_and(|url| allowed_github_url(url.as_str()))
-                && allowed_github_url(attempt.url().as_str())
-            {
-                attempt.follow()
-            } else {
-                attempt.stop()
-            }
-        }))
-        .user_agent(format!("VODKA-Launcher/{CURRENT_VERSION}"))
-        .build()
-        .context("Creating HTTP client for updater")
-}
-
 /// The old launcher can still be running when the new one starts. Retry
 /// cleanup on the next launch, without treating arbitrary .old files as ours.
 pub fn cleanup_old_launcher() {
@@ -335,63 +237,8 @@ fn emit_progress(app: &AppHandle, stage: &str, message: impl Into<String>, bytes
 
 fn download_verified_zip(
     app: &AppHandle,
-    client: &Client,
     info: &UpdateInfo,
     dir: &Path,
-) -> Result<NamedTempFile> {
-    if info.signed_sha256.is_some() {
-        return mirror::download(info, |url, hash| {
-            download_zip(app, client, info, dir, url, hash)
-        });
-    }
-    let asset_url = info
-        .asset_url
-        .as_deref()
-        .context("Release is missing vodka-win64.zip")?;
-    ensure!(
-        allowed_github_url(asset_url),
-        "Refusing download from an unknown host"
-    );
-
-    let checksums_url = info
-        .checksums_url
-        .as_deref()
-        .context("Release is missing SHA256SUMS.txt — cannot verify update integrity")?;
-    ensure!(
-        allowed_github_url(checksums_url),
-        "Refusing checksums from an unknown host"
-    );
-
-    emit_progress(
-        app,
-        "checking",
-        format!("Fetching checksums for v{}…", info.latest_version),
-        0,
-        info.asset_size,
-    );
-    let sums_resp = client
-        .get(checksums_url)
-        .send()
-        .context("Downloading SHA256SUMS.txt")?;
-    ensure!(
-        sums_resp.status().is_success(),
-        "SHA256SUMS.txt download returned HTTP {}",
-        sums_resp.status()
-    );
-    let sums_text = history::response_text(sums_resp, 64 * 1024).context("Reading SHA256SUMS.txt")?;
-    let expected_hash = parse_checksum(&sums_text, ASSET_NAME)
-        .with_context(|| format!("SHA256SUMS.txt did not contain a SHA-256 entry for {ASSET_NAME}"))?;
-
-    download_zip(app, client, info, dir, asset_url, &expected_hash)
-}
-
-fn download_zip(
-    app: &AppHandle,
-    client: &Client,
-    info: &UpdateInfo,
-    dir: &Path,
-    asset_url: &str,
-    expected_hash: &str,
 ) -> Result<NamedTempFile> {
     emit_progress(
         app,
@@ -400,26 +247,14 @@ fn download_zip(
         0,
         info.asset_size,
     );
-    let response = client
-        .get(asset_url)
-        .send()
-        .context("Downloading vodka-win64.zip")?;
-    ensure!(
-        response.status() == reqwest::StatusCode::OK,
-        "Update download returned HTTP {}",
-        response.status()
-    );
-    ensure!(
-        response.url().as_str() == asset_url || allowed_github_url(response.url().as_str()),
-        "Unexpected download host"
-    );
+    let response = mirror::archive(&info.latest_version).context("Downloading vodka-win64.zip")?;
     let expected_size = info.asset_size.context("Invalid release asset size")?;
     ensure!((1..=MAX_RELEASE_ZIP).contains(&expected_size), "Invalid release asset size");
     ensure!(
         response.content_length().is_none_or(|len| len == expected_size),
         "Release size differs from the published metadata"
     );
-    receive_zip(response, dir, expected_size, expected_hash, |downloaded| {
+    receive_zip(response, dir, expected_size, &info.signed_sha256, |downloaded| {
         if downloaded == expected_size {
             emit_progress(
                 app,
@@ -857,8 +692,7 @@ pub fn install_and_restart(
     };
     let install_dir = target.root()?;
 
-    let client = http_client(Duration::from_secs(300))?;
-    let temp = download_verified_zip(app, &client, &info, &install_dir)?;
+    let temp = download_verified_zip(app, &info, &install_dir)?;
     let shaders = shader_inventory(temp.reopen()?)?;
     let archive = temp.reopen().context("Reopening downloaded update archive")?;
     let package = install::unpack(archive, &format!("v{}", info.latest_version))?;
@@ -1185,16 +1019,6 @@ mod tests {
     }
 
     #[test]
-    fn parses_sha256sums_lines() {
-        let hash = "6d8e088e9e26c112fccf49f4655b974637f537947412da59fe8942ec71a720ae";
-        let text = format!("# release sums\n{hash}  vodka-win64.zip\n");
-        assert_eq!(parse_checksum(&text, ASSET_NAME).as_deref(), Some(hash));
-        let star = format!("{} *dist/vodka-win64.zip\n", hash.to_uppercase());
-        assert_eq!(parse_checksum(&star, ASSET_NAME).as_deref(), Some(hash));
-        assert_eq!(parse_checksum("badhash  vodka-win64.zip", ASSET_NAME), None);
-    }
-
-    #[test]
     fn incomplete_release_does_not_touch_installed_files() {
         for (core, launcher) in [
             (None, Some("launcher")),
@@ -1500,34 +1324,6 @@ mod tests {
     }
 
     #[test]
-    fn allowed_github_hosts_rejects_untrusted_urls() {
-        for path in [
-            "https://github.com/chendaleiQ/vodka/releases/download/v1.0.0/vodka-win64.zip",
-            "https://api.github.com/repos/chendaleiQ/vodka/releases/latest",
-            "https://api.github.com/repos/chendaleiQ/vodka/releases/tags/v1.0.0",
-            "https://github.com/chendaleiQ/vodka/releases/download/v1.0.0/SHA256SUMS.txt",
-            "https://api.github.com/repos/chendaleiQ/vodka/releases?per_page=100",
-            "https://objects.githubusercontent.com/abc/vodka-win64.zip",
-            "https://release-assets.githubusercontent.com/github-production-release-asset/123",
-        ] {
-            assert!(allowed_github_url(path), "{path}");
-        }
-        for path in [
-            "http://github.com/chendaleiQ/vodka/releases/download/v1.0.0/vodka-win64.zip",
-            "https://github.com/skuza-oss/vodka/releases/download/v1.0.0/vodka-win64.zip",
-            "https://api.github.com/repos/skuza-oss/vodka/releases/latest",
-            "https://git.gtahub.st/attachments/abc",
-            "https://github.com.evil.example/x.zip",
-            "https://api.github.com/repos/chendaleiQ/vodka/releases/tags/v2.0.0",
-            "https://github.com/chendaleiQ/vodka/releases/download/v1.0.1/other.zip",
-            "https://github.com/chendaleiQ/vodka/releases/download/v1.0.1/../vodka-win64.zip",
-            "https://codex-reset.opentunnel.asia/vodka-updates/index.json",
-        ] {
-            assert!(!allowed_github_url(path), "{path}");
-        }
-    }
-
-    #[test]
     fn bundled_files_exclude_user_settings_scripts_and_mods() {
         assert_eq!(bundled_files().len(), 238);
         for path in bundled_files() {
@@ -1549,12 +1345,8 @@ mod tests {
     #[ignore = "Live read-only request to the integrated release repository"]
     fn integrated_release_is_usable() {
         let info = check().unwrap();
-        if info.source == "Tencent Cloud" {
-            assert!(info.signed_sha256.is_some());
-        } else {
-            assert_eq!(info.source, "GitHub");
-            assert!(info.asset_url.as_deref().is_some_and(allowed_github_url));
-            assert!(info.checksums_url.as_deref().is_some_and(allowed_github_url));
-        }
+        assert_eq!(info.signed_sha256.len(), 64);
+        assert!(!is_newer(&info.latest_version, CURRENT_VERSION));
+        println!("Verified {:?} v{}", info.source, info.latest_version);
     }
 }
