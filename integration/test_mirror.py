@@ -1,9 +1,12 @@
+import asyncio
 import hashlib
 import io
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from mirror import publish
 
@@ -69,8 +72,82 @@ class MirrorTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Digest mismatch'):
                 transfer(file + '\nOK\n')
 
+    def test_parallel_upload_splits_verified_file_and_retries_only_failed_lanes(self):
+        # Use the same executable for the control process and eight real pipe transfers.
+        receiver = r"""
+from pathlib import Path
+import sys
+root = Path(sys.argv[1])
+stream = sys.stdin.buffer
+line = stream.readline()
+token = 'a' * 32
+if line == b'PARALLEL\n':
+    assert stream.readline() == b'index\n'
+    print(f'PARALLEL {token} v1.0.1/vodka-win64.zip', flush=True)
+    assert stream.readline() == b'DONE\n'
+    assert all((root / str(i)).is_file() for i in range(8))
+    print('v1.0.1/SHA256SUMS.txt', flush=True)
+    assert stream.readline() == b'3\n' and stream.read(3) == b'abc'
+else:
+    lane = int(line.split()[2])
+    assert line == f'PART {token} {lane}\n'.encode()
+    data = stream.read()
+    retry = root / f'retry-{lane}'
+    if lane in (2, 5) and not retry.exists():
+        retry.write_bytes(data)
+        print('OK' if lane == 2 else 'NOT OK')
+        sys.exit(1 if lane == 2 else 0)
+    with (root / str(lane)).open('xb') as f:
+        f.write(data)
+print('OK')
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data = bytes(range(256)) * 4096 + b'tail!'
+            row = release('v1.0.1')
+            row['assets'][0].update(size=len(data), digest='sha256:' + hashlib.sha256(data).hexdigest())
+            _, assets = publish.manifest([row])
+            (root / 'v1.0.1').mkdir()
+            (root / 'v1.0.1/vodka-win64.zip').write_bytes(data)
+            (root / 'v1.0.1/SHA256SUMS.txt').write_bytes(b'abc')
+            publish.transfer([sys.executable, '-c', receiver, tmp], b'index\n', assets, root)
+            for lane in range(8):
+                expected = data[len(data) * lane // 8:len(data) * (lane + 1) // 8]
+                self.assertEqual((root / str(lane)).read_bytes(), expected)
+                if lane in (2, 5):
+                    self.assertEqual((root / f'retry-{lane}').read_bytes(), expected)
+
+    def test_parallel_request_validation_and_failure_never_send_done(self):
+        token = 'a' * 32
+        file = 'v1.0.1/vodka-win64.zip'
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / file).parent.mkdir()
+            data = b'x' * (1 << 20)
+            (root / file).write_bytes(data)
+
+            def reject(request, content, error):
+                process = SimpleNamespace(stdin=io.BytesIO(), stdout=io.BytesIO(request.encode()))
+                assets = {file: (len(content), hashlib.sha256(content).hexdigest())}
+                with self.assertRaisesRegex(ValueError, error):
+                    publish.upload(process, b'index\n', assets, root, [sys.executable, '-c', 'print("ERROR")'])
+                self.assertEqual(process.stdin.getvalue(), b'PARALLEL\nindex\n')
+
+            reject(f'PARALLEL {token.upper()} {file}\n', data, 'Invalid')
+            reject(f'PARALLEL {token} ../sign.pem\n', data, 'Invalid')
+            request = f'PARALLEL {token} {file}\n'
+            reject(request, b'abc', 'Invalid parallel')
+            reject(request, data[:-1] + b'!', 'Digest mismatch')
+            reject(request, data, 'did not accept')
+
+    def test_stalled_control_and_child_processes_are_stopped(self):
+        cmd = [sys.executable, '-c', 'import time; time.sleep(10)']
+        with patch.object(publish, 'REPLY_TIMEOUT', 0.1), self.assertRaisesRegex(ValueError, 'Interrupted'):
+            publish.transfer(cmd, b'index\n', {}, None)
+        with patch.object(publish, 'PART_TIMEOUT', 0.1), self.assertRaisesRegex(ValueError, 'did not accept'):
+            asyncio.run(publish.send_parts(cmd, 'a' * 32, b'x' * (1 << 20)))
+
     def test_interrupted_download_does_not_poison_retry(self):
-        from unittest.mock import patch
 
         _, assets = publish.manifest([release('v1.0.1')])
         request = 'v1.0.1/vodka-win64.zip'

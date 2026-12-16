@@ -1,5 +1,6 @@
 """Sign stable GitHub Releases and push missing assets over a pinned SSH connection."""
 import argparse
+import asyncio
 import hashlib
 import json
 import os
@@ -8,10 +9,14 @@ import re
 import subprocess
 import tempfile
 import sys
+from threading import Timer
 
 ROOT = 'https://codex-reset.opentunnel.asia/vodka-updates'
 REPO = 'chendaleiQ/vodka'
 KEEP = 10  # Matches the origin's retention. Every advertised version must be downloadable.
+LANES = 8
+PART_TIMEOUT = 360
+REPLY_TIMEOUT = 90
 ASSETS = {'vodka-win64.zip': ('size', 'sha256'), 'VODKA-Setup.exe': ('setup_size', 'setup_sha256'),
           'SHA256SUMS.txt': (None, 'sums_sha256')}
 TAG = re.compile(r'v1\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})')
@@ -85,16 +90,55 @@ def probe(tag):
         require(status == b'200', 'Mirror asset unavailable')
 
 
-def upload(process, index, assets, directory):
+async def send_parts(cmd, token, data):
+    async def send(lane):
+        start, end = len(data) * lane // LANES, len(data) * (lane + 1) // LANES
+        frame = f'PART {token} {lane}\n'.encode() + data[start:end]
+        for _ in range(2):
+            child = await asyncio.create_subprocess_exec(*cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+            try:
+                reply, _ = await asyncio.wait_for(child.communicate(frame), PART_TIMEOUT)
+                if child.returncode == 0 and reply == b'OK\n':
+                    return
+            except asyncio.TimeoutError:
+                pass
+            finally:
+                if child.returncode is None:
+                    child.kill()
+                    await child.wait()
+        raise ValueError(f'Origin did not accept upload lane {lane}')
+
+    # asyncio.run cancels the remaining lanes on the first unrecoverable failure.
+    await asyncio.gather(*(send(lane) for lane in range(LANES)))
+
+
+def upload(process, index, assets, directory, cmd=None):
+    if cmd:
+        process.stdin.write(b'PARALLEL\n')
     process.stdin.write(index)
     process.stdin.flush()
     pending = assets.copy()
     while True:
-        request = process.stdout.readline(256).decode('ascii').strip()
+        # The main channel is intentionally quiet while the lanes are sending.
+        timer = Timer(REPLY_TIMEOUT, process.kill) if isinstance(process, subprocess.Popen) else None
+        if timer:
+            timer.start()
+        try:
+            line = process.stdout.readline(256).decode('ascii')
+        finally:
+            if timer:
+                timer.cancel()
+        require(line.endswith('\n'), 'Interrupted upload request')
+        request = line[:-1]
         if request == 'OK':
             return
+        parallel = re.fullmatch(r'PARALLEL ([0-9a-f]{32}) (\S+)', request)
+        if parallel:
+            request = parallel[2]
         require(request in pending, 'Invalid or interrupted upload request')
         size, expected = pending.pop(request)
+        if parallel:
+            require(cmd and size >= 1 << 20, 'Invalid parallel upload request')
         tag, name = request.split('/')
         path = directory / tag / name
         if not path.is_file():
@@ -112,10 +156,26 @@ def upload(process, index, assets, directory):
         data = path.read_bytes()
         require(hashlib.sha256(data).hexdigest() == expected, 'Digest mismatch for ' + request)
         print('Uploading', request, flush=True)
-        process.stdin.write(f'{size}\n'.encode())
-        process.stdin.write(data)
+        if parallel:
+            asyncio.run(send_parts(cmd, parallel[1], data))
+            process.stdin.write(b'DONE\n')
+        else:
+            process.stdin.write(f'{size}\n'.encode())
+            process.stdin.write(data)
         process.stdin.flush()
         del data
+
+
+def transfer(cmd, index, assets, directory):
+    with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
+        try:
+            upload(process, index, assets, directory, cmd)
+            process.stdin.close()
+            require(process.wait(timeout=20) == 0, 'Origin rejected publication')
+        except BaseException:
+            # The receiver may still be waiting for DONE. Kill it before Popen.__exit__ waits.
+            process.kill()
+            raise
 
 
 def main():
@@ -138,10 +198,7 @@ def main():
            '-o', 'IdentitiesOnly=yes', '-o', 'ConnectTimeout=12', '-o', 'ServerAliveInterval=15',
            '-o', 'HostKeyAlias=vodka-origin', '-o', f'UserKnownHostsFile={keys}/known_hosts',
            '-i', str(keys / 'upload'), 'vodka-publish@' + host]
-    with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
-        upload(process, index, assets, args.directory)
-        process.stdin.close()
-        require(process.wait(timeout=20) == 0, 'Origin rejected publication')
+    transfer(cmd, index, assets, args.directory)
     print('Published', head, 'with', len(doc['releases']), 'releases')
 
 

@@ -90,3 +90,51 @@ class OriginTests(unittest.TestCase):
         self.assertFalse(setup.exists())
         self.assertEqual(self.push(index + length + content), 'v1.0.1/VODKA-Setup.exe\nOK\n')
         self.assertEqual(setup.read_bytes(), content)
+
+    def test_parallel_transfer_is_scoped_to_one_signed_file_and_checks_all_parts(self):
+        content = bytes(range(256)) * 4096 + b'odd length'
+        index = self.index(1, content)
+        root = self.root
+        attempts = []
+
+        case = self
+
+        class Sender(io.StringIO):
+            corrupt = False
+
+            def flush(self):
+                request = self.getvalue().splitlines()[-1]
+                if not request.startswith('PARALLEL '):
+                    return
+                _, token, name = request.split()
+                attempts.append(name)
+                for lane in reversed(range(8)):
+                    part = content[len(content)*lane//8:len(content)*(lane+1)//8]
+                    if self.corrupt and lane == 0:
+                        part = b'?' + part[1:]
+                    header = f'PART {token} {lane}\n'.encode()
+                    response = io.StringIO()
+                    receive.handle(root, io.BytesIO(header + part), response)
+                    case.assertEqual(response.getvalue(), 'OK\n')
+                    if lane == 1:
+                        with case.assertRaises(ValueError):
+                            receive.handle(root, io.BytesIO(header + part[:-1]), io.StringIO())
+
+        wire = b'PARALLEL\n' + index + b'DONE\nDONE\n3\nabc'
+        sender = Sender()
+        sender.corrupt = True
+        with self.assertRaises(ValueError):
+            receive.handle(root, io.BytesIO(wire), sender)
+        self.assertFalse((root / 'index.json').exists())
+        self.assertFalse((root / 'v1.0.1/vodka-win64.zip').exists())
+        self.assertEqual(list(root.glob('.parts-*')), [])
+        attempts.clear()
+        receive.handle(root, io.BytesIO(wire), Sender())
+        self.assertEqual(attempts, ['v1.0.1/vodka-win64.zip', 'v1.0.1/VODKA-Setup.exe'])
+        self.assertEqual((root / 'index.json').read_bytes(), index)
+        for name in attempts:
+            self.assertEqual((root / name).read_bytes(), content)
+        self.assertEqual(list(root.glob('.parts-*')), [])
+        for header in [b'PART ../tmp 0\n', b'PART ' + b'0'*32 + b' 9\n', b'PART ' + b'0'*32 + b' 0\n']:
+            with self.assertRaises((ValueError, FileNotFoundError)):
+                receive.handle(root, io.BytesIO(header), io.StringIO())

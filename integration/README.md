@@ -83,6 +83,8 @@ Windows 分开执行测试、核心和 Kerosene 构建。启动器内嵌核心�
 
 后台仍使用 GitHub Actions 构建并发布。只有 main 可使用 vodka-mirror 环境。发布任务对最新 10 个稳定整合版的版本、大小和文件摘要签名，使用受限的 SSH 会话向腾讯云推送清单和缺少的文件。源站只通过该会话接收文件，验证签名、大小及 SHA-256，所有文件齐全后原子替换清单，再清理过期文件。清单仅列出源站保留的版本。
 
+发布端使用一条 SSH 连接发送签名清单。接收端验签后，为每个缺失的大文件生成一次性传输编号，发布端通过另外 8 条 SSH 连接并行发送分片。每个失败分片可重试一次，接收端按顺序拼接并核对完整文件摘要。小于 1 MiB 的文件和旧版发布脚本仍使用单路传输。
+
 部署时将 [接收脚本](mirror/receive.py) 放在源站的 `/usr/local/lib/vodka-receive.py`，仅 root 能修改，依赖 Python 3.11+ 和 cryptography。专用账号 `vodka-publish` 仅可写入 `/srv/vodka-updates`，使用 root 管理的 authorized_keys 和 `restrict,command="/usr/bin/timeout 1200 /usr/bin/python3 -I /usr/local/lib/vodka-receive.py"`。在对应 TLS 虚拟主机包含 [Nginx 片段](mirror/nginx.conf)。环境密钥为 MIRROR_HOST、MIRROR_KNOWN_HOSTS（别名 vodka-origin）、MIRROR_SSH_KEY 和 MIRROR_SIGNING_KEY（Ed25519 PEM）。密钥不进入安装包和构建任务。变更签名公钥须同步接收端与启动器并安排旧客户端过渡。
 
 上传中断可重跑失败任务。已有正式版时，后续检查若发现镜像缺失或落后，会补传而不重复编译。定时检查还会验证公开清单的签名和最新版本的三个下载地址。[镜像任务](../.github/workflows/mirror.yml) 在发布或定时检查成功后独立运行，不阻塞下一轮编译。手动运行镜像任务可重新核对服务器保留的所有文件。

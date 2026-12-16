@@ -6,6 +6,8 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
+import shutil
 import sys
 import tempfile
 
@@ -18,6 +20,8 @@ TAG = re.compile(r'v1\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})')
 FILES = {'vodka-win64.zip': ('size', 'sha256'), 'VODKA-Setup.exe': ('setup_size', 'setup_sha256'),
          'SHA256SUMS.txt': (None, 'sums_sha256')}
 KEEP = 10
+LANES = 8
+INDEX_LIMIT = 2 << 20
 
 
 def check(condition):
@@ -52,7 +56,6 @@ def digest(path):
 
 @contextmanager
 def atomic_file(path):
-    path.parent.mkdir(mode=0o755, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=path.parent) as work:
         staged = Path(work) / 'data'
         with staged.open('wb') as tmp:
@@ -63,9 +66,54 @@ def atomic_file(path):
         staged.replace(path)
 
 
-def sync(root, stream, out):
-    line = stream.readline(2 * 1024 * 1024 + 1)
-    check(len(line) <= 2 * 1024 * 1024 and line.endswith(b'\n'))
+def copy_exact(source, output, length, sha=None):
+    while length:
+        block = source.read(min(length, 256 * 1024))
+        check(block)
+        if sha is not None:
+            sha.update(block)
+        output.write(block)
+        length -= len(block)
+
+
+def part_size(size, lane):
+    return size * (lane + 1) // LANES - size * lane // LANES
+
+
+def receive_part(root, stream, out, header):
+    # Only an active, signature-verified transfer can issue this random ID.
+    match = re.fullmatch(rb'PART ([0-9a-f]{32}) ([0-7])\n', header)
+    check(match)
+    lane = int(match[2])
+    work = root / ('.parts-' + match[1].decode('ascii'))
+    size = int((work / 'size').read_text())
+    check(1 << 20 <= size <= 256 << 20)
+    # A short retry must not replace an earlier, complete part.
+    with atomic_file(work / str(lane)) as tmp:
+        copy_exact(stream, tmp, part_size(size, lane))
+        check(not stream.read(1))
+    print('OK', file=out, flush=True)
+
+
+def receive_parallel(root, stream, out, relative, size, tmp, sha):
+    token = secrets.token_hex(16)
+    work = root / ('.parts-' + token)
+    work.mkdir(mode=0o700)
+    try:
+        (work / 'size').write_text(str(size))
+        print(f'PARALLEL {token} {relative}', file=out, flush=True)
+        check(stream.readline(16) == b'DONE\n')
+        for lane in range(LANES):
+            with (work / str(lane)).open('rb') as part:
+                copy_exact(part, tmp, part_size(size, lane), sha)
+    finally:
+        shutil.rmtree(work)
+
+
+def sync(root, stream, out, *, line=None, parallel=False):
+    if line is None:
+        line = stream.readline(INDEX_LIMIT + 1)
+    check(len(line) <= INDEX_LIMIT and line.endswith(b'\n'))
     entries = verify(line)
     index = root / 'index.json'
     # Keep an independently verified copy to repair a damaged public index
@@ -96,18 +144,16 @@ def sync(root, stream, out):
             path = root / relative
             if path.is_file() and digest(path) == r[hash_key]:
                 continue
-            print(relative, file=out, flush=True)
-            length = int(stream.readline(16))
-            check(length == r[size] if size else 0 < length <= 65536)
-            # Stage each file from SSH without buffering the whole archive in memory.
+            path.parent.mkdir(mode=0o755, exist_ok=True)
             sha = hashlib.sha256()
             with atomic_file(path) as tmp:
-                while length:
-                    block = stream.read(min(length, 256 * 1024))
-                    check(block)
-                    sha.update(block)
-                    tmp.write(block)
-                    length -= len(block)
+                if parallel and size and r[size] >= 1 << 20:
+                    receive_parallel(root, stream, out, relative, r[size], tmp, sha)
+                else:
+                    print(relative, file=out, flush=True)
+                    length = int(stream.readline(16))
+                    check(length == r[size] if size else 0 < length <= 65536)
+                    copy_exact(stream, tmp, length, sha)
                 check(sha.hexdigest() == r[hash_key])
     # The index becomes visible only after all referenced recent files exist.
     for path in (saved, index):
@@ -122,8 +168,16 @@ def sync(root, stream, out):
     print('OK', file=out, flush=True)
 
 
+def handle(root, stream, out):
+    header = stream.readline(INDEX_LIMIT + 1)
+    if header.startswith(b'PART '):
+        return receive_part(root, stream, out, header)
+    parallel = header == b'PARALLEL\n'
+    with (root / '.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        sync(root, stream, out, line=None if parallel else header, parallel=parallel)
+
+
 if __name__ == '__main__':
     os.umask(0o022)
-    with (ROOT / '.lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        sync(ROOT, sys.stdin.buffer, sys.stdout)
+    handle(ROOT, sys.stdin.buffer, sys.stdout)
