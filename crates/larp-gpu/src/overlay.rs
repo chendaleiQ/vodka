@@ -1143,7 +1143,7 @@ mod copy {
 
     #[cfg(test)]
     pub(super) fn corner_ppm(panel: &Panel, width: u32, height: u32, dpi: u32) -> Vec<u8> {
-        let output = Output::new(Place::Corner, width, height, DXGI_FORMAT_R8G8B8A8_UNORM);
+        let output = Output::new(Place::Corner, width, height, DXGI_FORMAT_R8G8B8A8_UNORM, None);
         super::ppm(raster(panel, fit_corner(panel, output, dpi, height).unwrap()))
     }
 
