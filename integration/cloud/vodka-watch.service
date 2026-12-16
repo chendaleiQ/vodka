@@ -1,0 +1,25 @@
+[Unit]
+Description=Check VODKA and Kerosene releases and reconcile the signed mirror
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+LoadCredentialEncrypted=dispatch_token:/etc/credstore.encrypted/vodka-check
+ExecStart=/usr/bin/python3 -I -B /usr/local/lib/vodka-watch/cloud_watch.py
+TimeoutStartSec=180
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+LockPersonality=yes
+UMask=0077

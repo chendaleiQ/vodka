@@ -18,11 +18,21 @@
 
 1.0.4 引入 VODKA 0.7.2 和新版启动器。旧更新器会跳过四种着色器绑定文件。新启动器只在同目录的核心构建编号和对应 DXIL 内容均匹配时补齐缺失的文件，跳过自定义文件和链接。Windows 打包测试会从实际发布包中移除这四类文件，验证恢复结果逐字节相同，并再次运行确认无重复写入。后续版本正常通过 ZIP 安装完整绑定文件。
 
-[定时检查](../.github/workflows/upstreams.yml) 按每小时第 7、17、27、37、47 和 57 分钟的计划调用[发布任务](../.github/workflows/integrated.yml)，检查两个仓库的 GitHub Releases。GitHub 可能延迟或跳过定时任务。[查看实际定时运行记录](https://github.com/chendaleiQ/vodka/actions/workflows/upstreams.yml?query=event%3Aschedule)。若长时间没有记录，可重新启用该工作流，并手动运行一次，保持两个选项均不勾选。只跟随 releases/latest，忽略普通提交、单独的标签、草稿和预发布。Kerosene 名称中带 alpha 但按正式版发布时也会跟进。两边任意一边有新版时，任务验证标签、提交和下载摘要，合并 VODKA 的新发布提交，为整合版递增版本。版本文件只允许包含上游原文、整合版版本信息和验签依赖。上游工作流、整合脚本不参与自动合并。Kerosene 的改动通过补丁跟随新源码，直接应用失败时用新旧两版源码和本地补丁尝试三方合并。
+腾讯云的 [systemd 定时器](cloud/vodka-watch.timer) 每小时第 2、12、22、32、42 和 52 分钟独立检查两个仓库的 GitHub Releases。错过的检查会在服务器恢复后补跑一次。只跟随 `releases/latest`，忽略普通提交、单独的标签、草稿和预发布。Kerosene 名称中带 alpha 但按正式版发布时也会跟进。10 分钟是检查间隔，Windows 编译、安装测试和镜像同步另需时间。
 
-[备用检查](../.github/workflows/upstream-watch.yml) 也运行在 GitHub。仓库变量 `VODKA_WATCH_ENABLED=true` 时，首次推送工作流或手动启动会进入只允许 main 的 `upstream-delay` 环境。环境必须配置 10 分钟等待时间，无需密钥。每轮检查只排入一个后续任务，等待期间不占用执行器。原生定时每小时也可重新启动备用检查。可在[运行记录](https://github.com/chendaleiQ/vodka/actions/workflows/upstream-watch.yml)查看等待中的下一轮和已完成的版本对比。该链使用 `workflow_dispatch`，和原生 `schedule` 分开统计。
+[服务器检查脚本](cloud_watch.py) 对比两个上游正式版、main 中锁定的版本和本仓库已发布版本。有构建在跑时跳过，发现新版或整合版尚未发布时触发 [GitHub 检查工作流](../.github/workflows/upstreams.yml)。同一提交上的同一版本失败后退避一小时。连续两次失败后，服务器等待主分支修复或上游新发布。网络错误和派发请求超时不影响下一轮定时检查。正式发布满 10 分钟后，若镜像任务没有启动、失败或超时，可单独补发镜像任务，后续每小时最多补试一次。已有成功记录、正在同步、人工取消或禁用镜像时会跳过。
 
-有构建在跑或最近已检查成功时，会跳过重复检查。两个上游标签与锁定版本一致且整合版已发布时，不启动构建。失败后同一次更新退避一小时，更新的上游发布或主分支修复可提前重试。正式发布满 10 分钟后，若镜像任务没有启动、失败或超时，备用检查只补发镜像任务，后续每小时最多补试一次。已有成功记录、正在同步、人工取消或禁用镜像时会跳过。停止请将变量设为 `false`，并取消等待中的任务。主检查被禁用、main 连续 60 天无提交或环境计时异常时不会继续派发。若链路中断且原生定时也未恢复，手动运行一次「上游发布备用检查」可重新启动。
+[发布任务](../.github/workflows/integrated.yml) 在 GitHub 上验证标签、提交和下载摘要，合并 VODKA 的新发布提交，为整合版递增版本。版本文件只允许包含上游原文、整合版版本信息和验签依赖。上游工作流、整合脚本不参与自动合并。Kerosene 的改动通过补丁跟随新源码，直接应用失败时用新旧两版源码和本地补丁尝试三方合并。
+
+GitHub 保留每小时第 7、17、27、37、47 和 57 分钟的[原生定时检查](https://github.com/chendaleiQ/vodka/actions/workflows/upstreams.yml?query=event%3Aschedule)，以及[备用检查](../.github/workflows/upstream-watch.yml)。仓库变量 `VODKA_WATCH_ENABLED=true` 时，推送备用检查脚本或工作流、手动启动或每小时的原生定时任务均可启动备用检查。环境 `upstream-delay` 只允许 main，必须配置 10 分钟等待，无需密钥。每轮只排入一个后续任务。派发超时或返回 5xx 时先核对是否已有下一轮，再按需重试。仍未成功时照常检查本轮版本，另由恢复任务尝试补排下一轮。可以查看[实际运行记录](https://github.com/chendaleiQ/vodka/actions/workflows/upstream-watch.yml)。备用检查在上次失败一小时后可再次尝试构建。
+
+### 服务器部署与排查
+
+使用带 systemd 加密凭据支持和 Python 3.11+ 的主机。为此仓库单独配置仅含 Actions 读写及默认元数据权限的细粒度 GitHub 令牌。通过安全的标准输入将令牌交给 `systemd-creds encrypt --name=dispatch_token - /etc/credstore.encrypted/vodka-check`。部署时由 root 从已审查的副本执行 [cloud/install.sh](cloud/install.sh)，它会安装两个 Python 文件和两个 systemd 单元，启用定时器并立即检查一次。脚本只向本仓库指定的 Actions 接口发送凭据，只允许在 main 上派发 `upstreams.yml` 和 `mirror.yml`。令牌到期前需要轮换。服务器无需 GitHub CLI、模型密钥或签名私钥。
+
+- 用 `systemctl list-timers vodka-watch.timer` 查看下次检查，用 `journalctl -u vodka-watch.service -n 30` 核对决定和构建编号。手动补查用 `systemctl start vodka-watch.service`。
+- 在服务器执行 `python3 -I -B /usr/local/lib/vodka-watch/cloud_watch.py --dry-run` 可以匿名只读演练。实际服务用加密凭据查询工作流状态。
+- 停止服务器检查可执行 `systemctl disable --now vodka-watch.timer`。停止 GitHub 备用检查需将变量设为 `false` 并取消等待中的任务。禁用 `upstreams.yml` 后，两种检查都会停止派发。GitHub 备用检查还会在 main 连续 60 天无提交或环境计时异常时停止续排。
 
 Windows 任务分开运行自动化测试和构建，执行 NSIS 静默安装、覆盖升级和启动器真实 ZIP 替换测试。仅全部成功后才允许发布任务推送候选提交与标签、创建 Release。失败时查看 Actions 日志，在 main 修复后重新运行。已有正式版且只改了本仓库时，手动运行工作流并勾选递增版本。发布前确认两个上游的变更和发布包来源可信。自动化测试不加载游戏，也不能验证实际帧率、游戏兼容性、按键手感和画面。
 
@@ -32,7 +42,7 @@ Windows 任务分开运行自动化测试和构建，执行 NSIS 静默安装、
 
 - F10 设置名、说明和 F9 指标按实际列宽检查，过长时再精简一次。启动器优先复用同名新设置的短译文。F4 补齐语言表和可识别的菜单文字。检查数字、占位符、特殊标记和字形，缺字时使用校验过的 Noto Sans SC 重新生成字形表。
 - 启动器六套预设的 84 项颜色直接同步给 F4、F9 和 F10。新加入的简单 CSS 控件允许模型从现有颜色、圆角、字体和字号中选择。复杂的新控件、动态拼接文本和实际操作手感仍需人工检查。
-- 小范围的样式和词条冲突只能选择双方已有的行。保留独立改动，校验键名和顺序。涉及程序逻辑、无法识别的格式或未通过校验时停止本次发布。不会用模型输出执行命令或修改发布脚本。
+- 小范围的样式和词条冲突只能选择双方已有的行。保留独立改动，校验键名和顺序。一次合并分别允许最多 16 份启动器语言表和 12 份其他受支持的界面文件。涉及程序逻辑、无法识别的格式或未通过校验时停止本次发布。不会用模型输出执行命令或修改发布脚本。
 
 维护任务从 GitHub Actions Secret `OPENCODE_GO_API_KEY` 调用 [OpenCode Go](https://opencode.ai/docs/console/go/) 的 `muse-ember-1.1-free`。只发送公开界面文案、候选样式或局部冲突数据。官方列明该模型限时免费，数据保留 30 天。每次任务最多发出 48 次请求，包含重试。模型不可用且确需 AI 时停止发布，不切换模型。密钥仅交给适配步骤，Windows 构建、发布任务和玩家端均不需要密钥。
 
@@ -69,7 +79,7 @@ python -B integration/package.py $src "$dir/larp.zip"
 
 Windows 分开执行测试、核心和 Kerosene 构建。启动器内嵌核心的着色器，等核心和插件传输校验通过后打包。三个 Rust 缓存仅用于依赖，首次构建或工具链变更可能需要重新编译。版本脚本会在上游清单和锁文件上补齐签名验证的两个直接依赖，其余手动修改仍触发保护。
 
-发布成功后，GitHub 的 `vodka-mirror` 环境只允许 main 使用。镜像任务对正式 Release 的版本、大小和 GitHub 文件摘要签名，将签名清单推送给仅能执行接收脚本的 SSH 账号。服务器验证 Ed25519 签名后按需从固定的 GitHub Release 分段获取缺失的大文件，失败时由同一条 SSH 连接补发。没有独立的服务器定时任务。大小和 SHA-256 全部匹配后才原子替换 [版本清单](https://codex-reset.opentunnel.asia/vodka-updates/index.json)。保留最近 10 版 ZIP、安装包和校验文件。清单列出 GitHub 最近 100 条发布中的稳定整合版，更早的镜像文件缺失时客户端按签名哈希从 GitHub 下载。清单不可用时回退至原 GitHub 更新流程。
+发布成功后，GitHub 的 `vodka-mirror` 环境只允许 main 使用。镜像任务对正式 Release 的版本、大小和 GitHub 文件摘要签名，将签名清单推送给仅能执行接收脚本的 SSH 账号。服务器验证 Ed25519 签名后按需从固定的 GitHub Release 分段获取缺失的大文件，失败时由同一条 SSH 连接补发。大小和 SHA-256 全部匹配后才原子替换 [版本清单](https://codex-reset.opentunnel.asia/vodka-updates/index.json)。保留最近 10 版 ZIP、安装包和校验文件。清单列出 GitHub 最近 100 条发布中的稳定整合版，更早的镜像文件缺失时客户端按签名哈希从 GitHub 下载。清单不可用时回退至原 GitHub 更新流程。
 
 部署时将 [接收脚本](mirror/receive.py) 放在源站的 `/usr/local/lib/vodka-receive.py`，仅 root 能修改，依赖 Python 3.11+ 和 cryptography。专用账号 `vodka-publish` 仅可写入 `/srv/vodka-updates`，使用 root 管理的 authorized_keys 和 `restrict,command="/usr/bin/timeout 1200 /usr/bin/python3 -I /usr/local/lib/vodka-receive.py"`。在对应 TLS 虚拟主机包含 [Nginx 片段](mirror/nginx.conf)。环境密钥为 MIRROR_HOST、MIRROR_KNOWN_HOSTS（别名 vodka-origin）、MIRROR_SSH_KEY 和 MIRROR_SIGNING_KEY（Ed25519 PEM）。密钥不进入安装包和构建任务。变更签名公钥须同步接收端与启动器并安排旧客户端过渡。
 
