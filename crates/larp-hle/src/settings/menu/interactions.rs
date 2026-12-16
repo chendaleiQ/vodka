@@ -59,7 +59,7 @@ fn capture_ui_f10_keyboard_and_pad() {
     s.menu.open = false;
     s.path = PathBuf::from("settings.ini");
     s.opts = crate::settings::options(&s.path, &s.file);
-    let hdr = on_page(&s, 0)[1];
+    let hdr = on_page(&s, HDR_FX_PAGE)[0];
     assert_eq!(s.opts[hdr].def.key, "hdr");
     let saved = || fs::read_to_string("settings.ini").unwrap();
     let bindings = || fs::read_to_string("bindings.ini").unwrap();
@@ -67,7 +67,9 @@ fn capture_ui_f10_keyboard_and_pad() {
     assert!(s.menu.open && overlay::simplified_chinese());
     capture("initial");
     press(&mut s, DOWN, &[0x28]);
-    assert_eq!(s.menu.cursor[0], 1);
+    assert_eq!(s.menu.cursor[PICTURE_PAGE], 1);
+    press(&mut s, NEXT_PAGE, &[0x09]);
+    assert_eq!(s.menu.page, HDR_FX_PAGE);
     capture("move");
     press(&mut s, LEFT, &[0x25]);
     assert_eq!(s.menu.edit, Some(2));
@@ -93,6 +95,9 @@ fn capture_ui_f10_keyboard_and_pad() {
     capture("toggle-preview");
     press(&mut s, 0, &[0x08]);
     assert!(s.menu.open && s.menu.edit.is_none());
+    press(&mut s, PREV_PAGE, &[]);
+    assert_eq!(s.menu.page, PICTURE_PAGE);
+    assert_eq!(s.menu.cursor[PICTURE_PAGE], 1);
     press(&mut s, PREV_PAGE, &[]);
     assert_eq!(s.menu.page, CONTROLS_PAGE);
     capture("controls");
@@ -128,28 +133,30 @@ fn capture_ui_f10_keyboard_and_pad() {
     assert_eq!(mnk::invert_y(), original);
 
     press(&mut s, NEXT_PAGE, &[0x09]);
-    assert_eq!(s.menu.page, 0);
+    assert_eq!(s.menu.page, PICTURE_PAGE);
+    press(&mut s, NEXT_PAGE, &[0x09]);
+    assert_eq!(s.menu.page, HDR_FX_PAGE);
     press(&mut s, LEFT, &[]);
     press(&mut s, CONFIRM, &[]);
     assert!(saved().contains("hdr = default"));
     let before = saved();
-    let rows = on_page(&s, 0);
+    let rows = on_page(&s, HDR_FX_PAGE);
     let fov = rows.iter().position(|&i| s.opts[i].def.target == Target::FirstPersonFov).unwrap();
-    for _ in s.menu.cursor[0]..fov {
+    for _ in s.menu.cursor[HDR_FX_PAGE]..fov {
         press(&mut s, DOWN, &[]);
     }
-    assert_eq!(s.menu.cursor[0], fov);
+    assert_eq!(s.menu.cursor[HDR_FX_PAGE], fov);
     capture("slider");
     press(&mut s, RIGHT, &[]);
     assert_eq!(crate::settings::first_person_fov(), Some(70.0));
     capture("slider-preview");
     press(&mut s, DOWN, &[]);
-    assert_eq!(s.menu.cursor[0], fov + 1);
+    assert_eq!(s.menu.cursor[HDR_FX_PAGE], fov + 1);
     assert_eq!(crate::settings::first_person_fov(), None);
     press(&mut s, UP, &[]);
     press(&mut s, RIGHT, &[]);
     press(&mut s, NEXT_PAGE, &[0x09]);
-    assert_eq!(s.menu.page, 1);
+    assert_eq!(s.menu.page, UNTESTED_PAGE);
     assert_eq!(crate::settings::first_person_fov(), None);
     capture("untested");
     press(&mut s, CONFIRM, &[]);

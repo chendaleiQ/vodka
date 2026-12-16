@@ -320,11 +320,8 @@ const formatted: readonly [RegExp, string][] = [
   [/^(.+) is not a verified file or archive for (.+)$/, '无法将 $1 验证为 $2 的文件或压缩包。'],
   [/^Creating the shader cache directory: (.+)$/, '无法创建着色器缓存目录：$1'],
   [/^The configured shader-replace folder does not exist: (.+)\. Extract the full vodka-win64\.zip archive or fix Shader Replacements in Settings -> Advanced\.$/, '配置的替换着色器文件夹不存在：$1。请完整解压 vodka-win64.zip，或在「设置 → 高级」中更正替换着色器文件夹。'],
-  [/^Incomplete bundled shader pack \((\d+) missing\)\. Restore shader-replace from the matching VODKA release\.$/, '内置着色器包不完整，缺少 $1 个文件。请从对应版本的 VODKA 安装包中恢复 shader-replace。'],
-  [/^Incomplete bundled shader pack \((\d+) missing\)\. Restore shader-replace from the matching VODKA release\. Missing files: (.+)$/, '内置着色器包不完整，缺少 $1 个文件。请从对应版本的 VODKA 安装包中恢复 shader-replace。缺失文件：$2'],
   [/^Retired shader file (.+) found\. Restore shader-replace from the matching release\.$/, '发现已停用的着色器文件 $1。请从对应版本的安装包中恢复 shader-replace。'],
   [/^One or more files differ from the bundled shader pack\. Restore the entire shader-replace folder from the matching release\.$/, '部分文件与内置着色器包不符。请从对应版本的安装包中恢复整个 shader-replace 文件夹。'],
-  [/^Cannot verify the bundled shader pack \((.+)\)\. Restore the entire shader-replace folder from the matching release\.$/, '无法验证内置着色器包（$1）。请从对应版本的安装包中恢复整个 shader-replace 文件夹。'],
   [/^Removing foreign shader file (.+)$/, '无法移除外来着色器文件：$1'],
   [/^Nothing to apply for (.+)$/, '$1 没有需要应用的更改。'],
   [/^GPU failure \((0x[\da-f]+)\)\. Check the driver and see launcher\.log for details\.$/i, '显卡发生错误（$1）。请检查显卡驱动，详情见 launcher.log。'],
@@ -370,6 +367,34 @@ const failures: readonly [RegExp, string][] = [
   [/^stopped on an internal VODKA error(.*?): (.+)\. Update VODKA to the latest version; if it still happens, report it on GitHub with your logs \((?:Console|Logs) → Open Logs Folder\)\.$/, '因 VODKA 内部错误而停止$1：$2。请将 VODKA 更新至最新版，如仍然出错，请在 GitHub 上反馈并附上日志（日志 → 打开日志文件夹）。'],
 ]
 
+// The System check appends a repair note and an optional orphan after the file list.
+function shaderMessage(text: string): string | undefined {
+  const incomplete = /^Incomplete bundled shader pack \((\d+) missing\)\. Restore shader-replace from the matching VODKA release\.(?: Missing files: (.+))?$/.exec(text)
+  if (incomplete) {
+    const prefix = '内置着色器包不完整，缺少 ' + incomplete[1] + ' 个文件。请从对应版本的 VODKA 安装包中恢复 shader-replace。'
+    if (!incomplete[2]) return prefix
+    const files = incomplete[2]
+      .replace(/\. Missing declarations were not restored because the shader-replace folder does not match this release's shader pack\./,
+        '。shader-replace 文件夹与当前版本的着色器包不匹配，未自动恢复缺失的声明文件。')
+      .replace(/\. Missing declarations were not restored because the selected vodka\.exe is (.+?) and this launcher is build (\S+)\. Select vodka\.exe and shader-replace from the same release as this launcher\./,
+        (_, runtime: string, launcher: string) => {
+          const selected = runtime === 'a runtime without a readable build ID'
+            ? '无法读取所选 vodka.exe 的构建编号'
+            : '所选 vodka.exe 的版本为 ' + runtime.replace(/\bbuild /, '构建编号 ')
+          return '。' + selected + '，当前启动器的构建编号为 ' + launcher + '，未自动恢复缺失的声明文件。请使用与启动器同一版本的 vodka.exe 和 shader-replace。'
+        })
+      .replace(/ Orphaned sidecar (\S+)\.$/, ' 声明文件 $1 缺少对应的 DXIL 文件。')
+    return prefix + '缺失文件：' + files
+  }
+  const invalid = /^Cannot verify the bundled shader pack \((.+)\)\. Restore the entire shader-replace folder from the matching release\.$/.exec(text)
+  if (invalid) {
+    const reason = invalid[1].replace(/^Invalid size for (.+)$/, '文件大小无效：$1')
+      .replace(/^Incomplete read of (.+)$/, '未能完整读取文件：$1')
+      .replace(/^Missing (.+)$/, '缺少文件：$1')
+    return '无法验证内置着色器包（' + reason + '）。请从对应版本的安装包中恢复整个 shader-replace 文件夹。'
+  }
+}
+
 function message(text: string, t: (key: string) => string): string | undefined {
   if (Object.hasOwn(messages, text)) return messages[text]
   if (!text.includes(': ')) {
@@ -377,6 +402,8 @@ function message(text: string, t: (key: string) => string): string | undefined {
       if (text.startsWith(prefix)) return label + '：' + text.slice(prefix.length)
     }
   }
+  const shader = shaderMessage(text)
+  if (shader) return shader
   const json = /^(.+) at line (\d+) column (\d+)$/.exec(text)
   if (json && !json[1].includes(': ')) return '第 ' + json[2] + ' 行第 ' + json[3] + ' 列：' + (Object.hasOwn(messages, json[1]) ? messages[json[1]] : json[1])
   const setting = /^Invalid value for (.+)$/.exec(text)

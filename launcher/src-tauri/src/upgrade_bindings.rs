@@ -78,7 +78,9 @@ fn migrate(root: &Path, build: &str) -> io::Result<usize> {
         return Ok(0);
     }
     let core = root.join("vodka.exe");
-    if !regular(&core, false) || crate::updater::installed_build_id(&core).as_deref() != Some(build)
+    if !regular(&core, false)
+        || crate::updater::installed_build_id(&core).as_deref() != Some(build)
+        || !crate::pcsetup::can_restore_bundled_bindings(&dir)
     {
         return Ok(0);
     }
@@ -148,6 +150,11 @@ mod tests {
         }
         assert!(skipped.len() >= 16);
         assert_eq!(migrate(root, "wrong build").unwrap(), 0);
+        let marker = dir.join(".shader-pack-version");
+        fs::write(&marker, b"custom").unwrap();
+        assert_eq!(migrate(root, &build).unwrap(), 0);
+        assert!(skipped.iter().all(|(file, _)| !file.exists()));
+        fs::remove_file(marker).unwrap();
         assert_eq!(migrate(root, &build).unwrap(), skipped.len());
         for (file, expected) in skipped {
             assert_eq!(fs::read(file).unwrap(), expected);

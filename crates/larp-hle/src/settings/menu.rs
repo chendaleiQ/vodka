@@ -13,7 +13,7 @@ mod zh;
 use std::time::{Duration, Instant};
 
 use larp_game::settings::{Page, Target, When};
-use larp_gpu::overlay::{self, Band, Panel, Row, Span, Tone};
+use larp_gpu::overlay::{self, Band, Panel, Row, Span, Tone, advisor};
 
 use crate::modules::gameinput::mnk;
 use crate::vehicle::AutoCenterMode;
@@ -39,6 +39,10 @@ fn display_value(opt: &Opt, value: Pick) -> String {
         (Target::FirstPersonFov, None) => "游戏默认".into(),
         (Target::FirstPersonFov, Some(i)) => format!("{} 度", opt.def.choices[i].text),
         (Target::Upscaler, Some(i)) if opt.def.choices[i].text == "off" => "游戏默认 (TAAU)".into(),
+        (Target::UpscalerScale, None) => {
+            let scale = larp_gpu::dlss::default_scale(crate::console::current());
+            format!("默认（{}）", zh::choice(&opt.number(f64::from(scale))))
+        }
         (_, Some(i)) => zh::choice(opt.def.choices[i].text).to_owned(),
         (target, None) => match (target.layer_default(), opt.title) {
             (Some(default), _) => format!("默认（{}）", zh::choice(default)),
@@ -95,9 +99,13 @@ const ABOUT_ROWS: usize = 2;
 /// Rows of when its change takes effect.
 const EFFECT_ROWS: usize = 2;
 
-const PAGES: [Page; 2] = [Page::Picture, Page::Untested];
-const CONTROLS_PAGE: usize = 2;
-const PAGE_COUNT: usize = 3;
+const PICTURE_PAGE: usize = 0;
+const HDR_FX_PAGE: usize = 1;
+const UNTESTED_PAGE: usize = 2;
+const CONTROLS_PAGE: usize = 3;
+const PAGE_COUNT: usize = 4;
+const PAGE_NAMES: [&str; PAGE_COUNT] = ["Picture", "HDR & FX", "Untested", "Controls"];
+const PAGE_NAMES_ZH: [&str; PAGE_COUNT] = ["画面", "HDR/特效", "未验证", "操作设置"];
 
 const AIM_SENS_STEPS: &[f32] = &[
     0.0004, 0.0006, 0.0008, 0.0010, 0.0012, 0.0015, 0.0018, 0.0022, 0.0026, 0.0030, 0.0040, 0.0050,
@@ -183,7 +191,7 @@ pub(super) struct Menu {
     /// While a value is being chosen: its index in the option's picks
     /// (0 the default on settings pages).
     edit: Option<usize>,
-    /// Present only while the FOV row is visible in the Picture panel.
+    /// Present only while the FOV row is visible on HDR & FX.
     slider: Option<fov::Slider>,
     /// While listening for a key or Mouse1..Mouse5 click to rebind.
     rebind: Option<Rebind>,
@@ -197,13 +205,36 @@ pub(super) struct Menu {
     swallow: Option<CloseHold>,
     /// A line for the next panel (status / feedback note).
     note: Option<String>,
+    /// The advisor's generation the `Limiter:` row was drawn at
+    /// (`larp_gpu::overlay::advisor::generation`).
+    limiter_seen: u64,
 }
 
-/// The options of settings page `page`, by index into the state's: not one given
-/// at the launch alone.
+/// Split `[picture]` only in F10. New settings stay on Picture unless routed here.
+fn picture_page(key: &str) -> usize {
+    match key {
+        "hdr" | "hdr_peak_brightness" | "hdr_black_level" | "hdr_brightness" | "hdr_paper_white"
+        | "gamma" | "first_person" | "first_person_fov" | "depth_of_field" | "vignette"
+        | "aim_vignette" | "dark_edges" | "heat_haze" | "motion_blur" | "motion_blur_limit"
+        | "motion_blur_scale" | "scaling_mode" | "taa" | "sync_interval" | "rain_fix"
+        | "panel_scale" | "perf_alerts" => HDR_FX_PAGE,
+        _ => PICTURE_PAGE,
+    }
+}
+
+/// Visible option indices in the settings table's order.
 fn on_page(s: &State, page: usize) -> Vec<usize> {
     (0..s.opts.len())
-        .filter(|&i| s.opts[i].def.page == PAGES[page] && !s.opts[i].def.at_launch() && !s.opts[i].def.ini_only())
+        .filter(|&i| {
+            let def = s.opts[i].def;
+            if def.at_launch() || def.ini_only() {
+                return false;
+            }
+            match def.page {
+                Page::Picture => picture_page(def.key) == page,
+                Page::Untested => page == UNTESTED_PAGE,
+            }
+        })
         .collect()
 }
 
@@ -419,7 +450,9 @@ fn poll(s: &mut State, held: u32, anything: bool, raw_vks: &[u8]) -> bool {
         if s.menu.open {
             show(s);
         }
-    } else if fov::mouse(s) {
+    } else if fov::mouse(s) || s.menu.limiter_seen != advisor::generation() {
+        // The `Limiter:` row follows the advisor's samples (twice a
+        // second at most, only when its text changed).
         show(s);
     }
     true
@@ -838,8 +871,8 @@ fn effect_text(when: When) -> String {
     }
 }
 
-fn live_status(target: Target) -> String {
-    let status = super::ours_status(target);
+fn live_status(def: &larp_game::settings::Setting) -> String {
+    let status = super::ours_status(def);
     if overlay::simplified_chinese() { zh::status(&status) } else { status }
 }
 
@@ -865,14 +898,12 @@ fn when_text(when: When) -> (&'static str, Tone) {
 
 fn title_bar(page: usize) -> Row {
     let mut title = vec![span(1, tr("Settings", "设置"), Tone::Heading)];
-    let pages = if overlay::simplified_chinese() {
-        ["画面", "未验证", "操作设置"]
-    } else {
-        ["Picture", "Untested", "Controls"]
-    };
+    let pages = if overlay::simplified_chinese() { PAGE_NAMES_ZH } else { PAGE_NAMES };
+    // The overlay draws each tab in nine columns, with an underline for the active one.
+    let first = COLUMNS - PAGE_COUNT as u16 * 10;
     for (i, name) in pages.iter().enumerate() {
         let tone = if i == page { Tone::Value } else { Tone::Dim };
-        title.push(span(46 + i as u16 * 10, *name, tone));
+        title.push(span(first + i as u16 * 10, *name, tone));
     }
     row(Band::Title, title)
 }
@@ -947,6 +978,17 @@ fn navigation_hints(action: &str, editing: bool) -> Row {
     hints.push(("B/Esc/Backspace", if editing { "cancel" } else { "back" }));
     hints.push(("F10", "hide"));
     shortcuts(&hints)
+}
+
+/// Where the `Limiter:` row's text starts: after its label, the text has
+/// [`advisor::SUMMARY_MOST`] columns.
+const LIMITER_AT: u16 = 10;
+
+/// What limits the frame rate now (`larp_gpu::overlay::advisor`), under
+/// the title on every page, so opening F10 says what to change.
+fn limiter_row() -> Row {
+    let (text, tone) = advisor::limiter();
+    row(Band::Plain, vec![span(1, tr("Limiter:", "性能瓶颈"), Tone::Dim), span(LIMITER_AT, text, tone)])
 }
 
 fn control_row_view(r: ControlRow) -> (&'static str, String, &'static str, &'static str) {
@@ -1040,6 +1082,7 @@ fn show_controls(s: &State) {
     let top = s.menu.top[CONTROLS_PAGE];
     let mut rows = Vec::new();
     rows.push(title_bar(CONTROLS_PAGE));
+    rows.push(limiter_row());
     rows.push(row(
         Band::Plain,
         vec![
@@ -1161,6 +1204,7 @@ fn show_controls(s: &State) {
 /// The panel for the menu as it stands, shown from the next present.
 fn show(s: &mut State) {
     let page = s.menu.page;
+    s.menu.limiter_seen = advisor::generation();
     let mut previous = s.menu.slider.take();
     if page == CONTROLS_PAGE {
         show_controls(s);
@@ -1171,9 +1215,12 @@ fn show(s: &mut State) {
     let top = s.menu.top[page];
     let mut rows = Vec::new();
     rows.push(title_bar(page));
-    let about_page = match PAGES[page] {
-        Page::Picture => tr("Read in the title's code.", "游戏代码会读取这些设置。"),
-        Page::Untested => tr("Read by the title; their effect on this host is not known.", "游戏会读取这些设置，实际效果尚未在本机验证。"),
+    rows.push(limiter_row());
+    let about_page = match page {
+        PICTURE_PAGE => tr("Display, performance, upscaling, and world density.", "调整显示、性能、超分辨率和场景密度。"),
+        HDR_FX_PAGE => tr("HDR, camera, screen effects, and overlay options.", "调整 HDR、镜头、画面特效和悬浮面板。"),
+        UNTESTED_PAGE => tr("Read by the title; their effect on this host is not known.", "游戏会读取这些设置，实际效果尚未在本机验证。"),
+        _ => unreachable!("Controls has its own panel"),
     };
     rows.push(row(
         Band::Plain,
@@ -1253,7 +1300,7 @@ fn show(s: &mut State) {
                 },
                 Tone::Fixed,
                 if o.def.target == Target::UpscalerScale {
-                    live_status(o.def.target)
+                    live_status(o.def)
                 } else {
                     String::new()
                 },
@@ -1272,7 +1319,7 @@ fn show(s: &mut State) {
                         format!("This run: {}.", o.text(o.running))
                     }
                 } else {
-                    live_status(o.def.target)
+                    live_status(o.def)
                 };
                 (effect_text(when), tone, running)
             }
@@ -1324,6 +1371,139 @@ mod tests {
             live: false,
             applied: false,
         }
+    }
+
+    fn menu_with_options() -> State {
+        let mut s = open_menu();
+        s.opts = crate::settings::options(&s.path, &s.file);
+        s
+    }
+
+    #[test]
+    fn picture_and_hdr_fx_partition_the_visible_picture_settings() {
+        let s = menu_with_options();
+        let keys = |page| {
+            on_page(&s, page).into_iter().map(|i| s.opts[i].def.key).collect::<Vec<_>>()
+        };
+        let visible = |page| {
+            larp_game::settings::SETTINGS.iter()
+                .filter(|def| def.page == page && !def.at_launch() && !def.ini_only())
+                .map(|def| def.key)
+                .collect::<Vec<_>>()
+        };
+        let picture = keys(PICTURE_PAGE);
+        let fx = keys(HDR_FX_PAGE);
+        let mut actual = [picture.as_slice(), fx.as_slice()].concat();
+        let mut expected = visible(Page::Picture);
+        actual.sort_unstable();
+        expected.sort_unstable();
+        assert_eq!(actual, expected);
+        assert!(actual.windows(2).all(|pair| pair[0] != pair[1]));
+        assert_eq!(keys(UNTESTED_PAGE), visible(Page::Untested));
+        assert!(keys(CONTROLS_PAGE).is_empty());
+
+        assert!(picture.starts_with(&["display_mode", "frame_rate", "upscaler", "upscaler_mode"]));
+        assert!(!picture.iter().any(|key| key.starts_with("hdr")));
+        for key in ["ray_reconstruction", "frame_generation", "reflex"] {
+            assert!(picture[..VISIBLE].contains(&key), "{key}");
+        }
+        assert!(fx.starts_with(&[
+            "hdr", "hdr_peak_brightness", "hdr_black_level", "hdr_brightness", "hdr_paper_white",
+        ]));
+        for key in [
+            "gamma", "first_person", "first_person_fov", "depth_of_field", "vignette",
+            "aim_vignette", "dark_edges", "heat_haze", "motion_blur", "motion_blur_limit",
+            "motion_blur_scale", "scaling_mode", "taa", "sync_interval", "rain_fix",
+            "panel_scale", "perf_alerts",
+        ] {
+            assert!(fx.contains(&key), "{key}");
+        }
+        assert_eq!(picture_page("future_picture_option"), PICTURE_PAGE);
+    }
+
+    #[test]
+    fn title_tabs_fit_with_room_between_spans_on_every_page() {
+        let names = if overlay::simplified_chinese() { PAGE_NAMES_ZH } else { PAGE_NAMES };
+        for page in 0..names.len() {
+            let title = title_bar(page);
+            assert_eq!(title.spans.len(), names.len() + 1);
+            assert_eq!(title.spans[0].text, tr("Settings", "设置"));
+            let mut end = 0;
+            for span in &title.spans {
+                assert!(span.column > end, "{span:?}");
+                end = span.column + overlay::text_columns(&span.text);
+                assert!(end < COLUMNS, "{span:?}");
+            }
+            for (i, name) in names.iter().enumerate() {
+                let tab = &title.spans[i + 1];
+                assert_eq!(tab.text, *name);
+                assert_eq!(tab.tone, if i == page { Tone::Value } else { Tone::Dim });
+                assert!(overlay::text_columns(PAGE_NAMES[i]) <= 9);
+                assert!(overlay::text_columns(PAGE_NAMES_ZH[i]) <= 9);
+                assert!(tab.column + 9 < COLUMNS);
+            }
+        }
+    }
+
+    #[test]
+    fn page_keys_wrap_and_preserve_scroll_positions() {
+        let mut s = menu_with_options();
+        assert_eq!(s.menu.page, 0);
+        for page in 0..PAGE_COUNT {
+            assert_eq!(s.menu.page, page);
+            assert_eq!((s.menu.cursor[page], s.menu.top[page]), (0, 0));
+            act_on(&mut s, UP);
+            assert!(s.menu.top[page] > 0);
+            act_on(&mut s, NEXT_PAGE);
+        }
+        assert_eq!(s.menu.page, 0);
+        let positions = (s.menu.cursor, s.menu.top);
+        for (action, order) in [
+            (PREV_PAGE, [3, 2, 1, 0]),
+            (NEXT_PAGE, [1, 2, 3, 0]),
+        ] {
+            for page in order {
+                act_on(&mut s, action);
+                assert_eq!(s.menu.page, page);
+                assert_eq!((s.menu.cursor, s.menu.top), positions);
+            }
+        }
+    }
+
+    #[test]
+    fn fov_slider_activates_only_on_hdr_fx_while_its_row_is_visible() {
+        let mut s = menu_with_options();
+        show(&mut s);
+        assert!(s.menu.slider.is_none());
+        act_on(&mut s, NEXT_PAGE);
+        show(&mut s);
+        assert_eq!(s.menu.page, HDR_FX_PAGE);
+        assert!(s.menu.slider.is_some());
+        let row = on_page(&s, HDR_FX_PAGE)
+            .iter()
+            .position(|&i| s.opts[i].def.target == Target::FirstPersonFov)
+            .unwrap();
+        // Wrapping to the last row scrolls the slider out of mouse reach.
+        act_on(&mut s, UP);
+        show(&mut s);
+        assert!(s.menu.top[HDR_FX_PAGE] > row);
+        assert!(s.menu.slider.is_none());
+        act_on(&mut s, DOWN);
+        for _ in 0..row {
+            act_on(&mut s, DOWN);
+        }
+        act_on(&mut s, CONFIRM);
+        show(&mut s);
+        assert!(s.menu.slider.is_some() && s.menu.edit.is_some());
+        act_on(&mut s, CONFIRM);
+        act_on(&mut s, NEXT_PAGE);
+        show(&mut s);
+        assert!(s.menu.slider.is_none());
+        act_on(&mut s, PREV_PAGE);
+        show(&mut s);
+        assert_eq!(s.menu.cursor[HDR_FX_PAGE], row);
+        assert!(s.menu.slider.is_some());
+        overlay::hide();
     }
 
     #[test]
@@ -1387,12 +1567,12 @@ mod tests {
     fn horizontal_preview_does_not_save_and_backspace_returns_without_repeating() {
         let mut s = open_menu();
         let def = larp_game::settings::SETTINGS.iter().find(|d| d.key == "reflection_quality").unwrap();
-        s.menu.page = 1;
+        s.menu.page = UNTESTED_PAGE;
         s.opts.push(Opt {
             def, wanted: None, running: None, queued: None, title: None, env: None,
         });
         act_on(&mut s, RIGHT);
-        assert_eq!(s.menu.page, 1);
+        assert_eq!(s.menu.page, UNTESTED_PAGE);
         assert_eq!(s.menu.edit, Some(1));
         assert!(s.opts[0].wanted.is_none());
         s.menu.held = RIGHT;
@@ -1575,7 +1755,7 @@ mod tests {
         // Redraw an in-memory settings row without loading live bindings.
         s.opts = crate::settings::options(&s.path, &s.file);
         s.opts.retain(|o| o.def.key == "reflection_quality");
-        s.menu.page = 1;
+        s.menu.page = UNTESTED_PAGE;
         s.menu.edit = Some(0);
         assert!(poll_back(&mut s, PAD_BACK));
         assert!(s.menu.open && s.menu.edit.is_none());
@@ -1829,12 +2009,12 @@ mod tests {
                 let mut guard = state();
                 let s = guard.as_mut().unwrap();
                 s.live = true;
-                s.menu.page = 1;
-                let rows = on_page(s, 1);
+                s.menu.page = UNTESTED_PAGE;
+                let rows = on_page(s, UNTESTED_PAGE);
                 let row = rows.iter()
                     .position(|&i| s.opts[i].def.key == "reflection_quality")
                     .unwrap();
-                s.menu.cursor[1] = row;
+                s.menu.cursor[UNTESTED_PAGE] = row;
                 act_on(s, CONFIRM);
                 for &action in actions {
                     act_on(s, action);
@@ -1870,6 +2050,84 @@ mod tests {
     }
 
     #[test]
+    fn the_limiter_row_fits_and_follows_the_advisor() {
+        let r = limiter_row();
+        assert_eq!(r.band, Band::Plain);
+        assert_eq!(r.spans[0].text, tr("Limiter:", "性能瓶颈"));
+        assert!(1 + overlay::text_columns(&r.spans[0].text) < LIMITER_AT);
+        assert_eq!(r.spans[1].column, LIMITER_AT);
+        // Every summary the advisor makes fits the menu's width.
+        assert!(usize::from(LIMITER_AT) + advisor::SUMMARY_MOST <= usize::from(COLUMNS));
+        assert!(usize::from(overlay::text_columns(&r.spans[1].text)) <= advisor::SUMMARY_MOST);
+        // Drawing records the advisor's generation, so the menu redraws
+        // only when the summary moves.
+        let mut s = open_menu();
+        s.menu.limiter_seen = u64::MAX;
+        show(&mut s);
+        assert_ne!(s.menu.limiter_seen, u64::MAX);
+        s.menu.page = CONTROLS_PAGE;
+        s.menu.limiter_seen = u64::MAX;
+        show(&mut s);
+        assert_ne!(s.menu.limiter_seen, u64::MAX);
+        overlay::hide();
+    }
+
+    #[test]
+    fn upscaler_mode_default_fits_and_resets_without_baking_in_the_profile() {
+        use crate::console::{self, Console};
+        // The profile and frame-reset hooks are process-wide.
+        const CHILD: &str = "LARP_TEST_F10_UPSCALER";
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
+                .env(CHILD, "1")
+                .env("VODKA_OVERLAY_LANGUAGE", "zh-CN")
+                .output().unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(output.status.success() && stdout.contains("1 passed;"), "{stdout}{}", String::from_utf8_lossy(&output.stderr));
+            return;
+        }
+        let mut s = open_menu();
+        s.path = std::env::temp_dir().join(format!("larp-upscaler-menu-{}.ini", std::process::id()));
+        let contents = "[picture]\nupscaler = off\nupscaler_mode = performance\n";
+        std::fs::write(&s.path, contents).unwrap();
+        s.file = file::File::parse(contents);
+        s.opts = crate::settings::options(&s.path, &s.file);
+        let i = s.opts.iter().position(|o| o.def.target == Target::UpscalerScale).unwrap();
+        s.opts[i].env = None;
+        let def = s.opts[i].def;
+        assert!(on_page(&s, PICTURE_PAGE).contains(&i));
+        assert!(wrap(def.about, (COLUMNS - 2) as usize).len() <= ABOUT_ROWS);
+        assert!(def.label.len() < usize::from(VALUE_AT - LABEL_AT));
+        for (profile, label, chinese) in [
+            (Console::SeriesX, "default (performance)", "默认（性能）"),
+            (Console::SeriesS, "default (quality)", "默认（质量）"),
+            (Console::SeriesX, "default (performance)", "默认（性能）"),
+        ] {
+            console::set(profile);
+            assert_eq!(s.opts[i].text(None), label);
+            assert_eq!(display_value(&s.opts[i], None), chinese);
+            assert!(format!("< {label} >").len() < usize::from(WHEN_AT - VALUE_AT));
+            assert_eq!(s.opts[i].text(s.opts[i].wanted), "performance");
+        }
+        console::set(Console::SeriesS);
+        let mut request = 0_u8;
+        larp_gpu::dlss::reset_hooked(&raw mut request as usize);
+        larp_gpu::dlss::render_thread_hooked();
+        assert_eq!(s.opts[i].when(s.live), When::Reset);
+        let performance = s.opts[i].wanted;
+        for choice in [None, performance, None] {
+            change(&mut s, i, choice);
+            assert_eq!(s.opts[i].running, choice);
+            assert_eq!(s.opts[i].text(choice), if choice.is_some() { "performance" } else { "default (quality)" });
+            let saved = std::fs::read_to_string(&s.path).unwrap();
+            assert!(saved.contains("upscaler = off"));
+            assert_eq!(crate::settings::options(&s.path, &file::File::parse(&saved))[i].running, choice);
+        }
+        std::fs::remove_file(s.path).unwrap();
+    }
+
+    #[test]
     fn rain_fix_changes_live_and_reset_restores_the_launcher_default() {
         let mut s = open_menu();
         s.path = std::env::temp_dir().join(format!("larp-rain-menu-{}.ini", std::process::id()));
@@ -1878,7 +2136,7 @@ mod tests {
         s.file = file::File::parse(contents);
         s.opts = crate::settings::options(&s.path, &s.file);
         let i = s.opts.iter().position(|o| o.def.target == Target::RainFix).unwrap();
-        assert!(on_page(&s, 0).contains(&i));
+        assert!(on_page(&s, HDR_FX_PAGE).contains(&i));
         assert_eq!(s.opts[i].when(false), When::Now);
         assert_eq!(s.opts[i].written(), None);
         for (pick, expected) in [(Some(1), Some(true)), (Some(0), Some(false)), (None, None)] {
@@ -1908,7 +2166,7 @@ mod tests {
         let scale = find(Target::NeuralRenderingScale);
         for index in [on, scale] {
             let opt = &s.opts[index];
-            assert!(on_page(&s, 0).contains(&index));
+            assert!(on_page(&s, PICTURE_PAGE).contains(&index));
             assert!(wrap(opt.def.about, (COLUMNS - 2) as usize).len() <= ABOUT_ROWS);
             assert!(opt.def.label.chars().count() < usize::from(VALUE_AT - LABEL_AT));
             assert_eq!(opt.when(false), When::Now);

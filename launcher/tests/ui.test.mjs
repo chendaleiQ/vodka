@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
 import test from 'node:test'
 import {
-  fovSlider, fovSetting, postfxFields, automaticSwitchOptions, isBinarySwitchDef, launchFields, pathsReady,
+  fovSlider, fovSetting, postfxFields, graphicsTabFields, hdrSliderFields, automaticSwitchOptions, isBinarySwitchDef, launchFields, pathsReady,
   segmentedTitleControls, titleSwitchOff,
 } from '../src/controls.ts'
 import { setLanguage, t } from '../src/i18n.ts'
@@ -209,4 +210,16 @@ test('keyboard navigation moves focus without committing values or hijacking edi
   assert.equal(focused, category)
   press('Escape')
   assert.equal(focused, rail)
+})
+
+test('HDR sliders follow HDR10 and step through the runtime choices with their unit', () => {
+  const at = graphicsTabFields.indexOf('hdr') + 1
+  assert.deepEqual(graphicsTabFields.slice(at, at + hdrSliderFields.length), hdrSliderFields)
+  const settings = readFileSync(new URL('../../crates/larp-game/src/settings.rs', import.meta.url), 'utf8')
+  for (const key of hdrSliderFields) assert.ok(settings.includes(`key: "${key}",`), key)
+  const choices = ['400', '1000', '4000']
+  const nits = choice => choice + ' nits'
+  assert.equal(fovSlider(choices, 'default', 'Default', nits).text, 'Default')
+  assert.equal(fovSlider(choices, '1000', 'Default', nits).text, '1000 nits')
+  assert.equal(fovSetting(choices, fovSlider(choices, '4000', 'Default', nits).index), '4000')
 })
