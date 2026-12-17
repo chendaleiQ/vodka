@@ -1,12 +1,12 @@
 {
-  "version": "1.0.10",
+  "version": "1.0.11",
   "vodka": {
-    "tag": "v0.7.6",
-    "commit": "0f331e0875b1fec4acfb663a098a4d4bd7bc0fdc"
+    "tag": "v0.7.7",
+    "commit": "6a4f304a73eb96a7ba3504a956ec93f4d6527614"
   },
   "kerosene": {
-    "tag": "v0.12.1-alpha",
-    "commit": "ba9169ab45012678344d6495597385c6962bf197",
-    "sha256": "c37936f81447fedcf4291df5c6453ef8808c725db894169f2a0861d62d47b806"
+    "tag": "v0.13.1-alpha",
+    "commit": "732dd890f33b16819bf4bd81edee52bba9d55f87",
+    "sha256": "c52a9c74a5204abc10d77c9ac7b42534f9a026adea42d8bdcd27c3c6240cf1ba"
   }
 }

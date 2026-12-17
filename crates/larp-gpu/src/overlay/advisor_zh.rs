@@ -10,7 +10,8 @@ pub(super) fn short(d: Diagnosis) -> String {
             let kind = if shared { "共享显存" } else { "内存" };
             format!("{kind}余 {:.1} GB", gb(left))
         }
-        Diagnosis::CompilingShaders { left } => format!("着色器剩余 {}", left.min(99_999)),
+        Diagnosis::CompilingShaders { left } if left > 999_999 => "管线剩余 999k+".into(),
+        Diagnosis::CompilingShaders { left } => format!("管线剩余 {left}"),
         Diagnosis::FrameCap { cap } => format!("上限 {cap} FPS"),
         Diagnosis::GpuBound { busy, .. } => format!("GPU 占用 {busy:.0}%"),
         Diagnosis::CpuBound { busy, .. } => format!("CPU（GPU {busy:.0}%）"),
@@ -24,7 +25,7 @@ pub(super) fn tip(d: Diagnosis) -> Option<&'static str> {
         Diagnosis::VramFull { fix: VramFix::RayReconstruction, .. } => "降低纹理细节或关闭光线重建",
         Diagnosis::VramFull { .. } => "降低纹理细节或 DLSS 档位",
         Diagnosis::LowMemory { .. } => "关闭后台程序",
-        Diagnosis::CompilingShaders { .. } => "编译完成后自动恢复",
+        Diagnosis::CompilingShaders { .. } => "准备完成后自动恢复",
         Diagnosis::FrameCap { cap } if cap >= HIGHEST_CAP => "已达 F10 最高帧率上限",
         Diagnosis::FrameCap { .. } => "在 F10 中提高帧率上限",
         Diagnosis::GpuBound { fix: GpuFix::NeuralRendering, .. } => "关闭神经渲染",
@@ -60,8 +61,8 @@ pub(super) fn lines(cause: Cause) -> [String; 3] {
             format!("共享显存将满（{:.1}/{:.1} GB），可能严重卡顿或崩溃", gb(usage.used), gb(usage.budget)), memory,
         ),
         Cause::Shaders { left } => (
-            format!("着色器编译中，剩余 {left} 个，可能短暂卡顿或延迟显示"),
-            "编译完成后会自动恢复，也可在启动器中提前编译着色器",
+            format!("正在准备渲染管线，剩余 {left} 个，可能短暂卡顿或延迟显示"),
+            "队列会自动清空。在启动器中提前准备着色器可减少下次运行时的卡顿",
         ),
     };
     [what, fix.into(), "按 F11 隐藏  |  在 F10 → HDR/特效 → 性能提醒 中关闭".into()]

@@ -20,7 +20,19 @@ DWORD GetModuleFileNameW(HMODULE mod, wchar_t* b, DWORD) {
 
 namespace jobs { bool busy() { return false; } const char* current() { return ""; } }
 namespace wine { void noteToast() {} }
+namespace keybinds { int padCombos(int*, int) { return 0; } }
+namespace search { void open(bool) {} void beginTyping() {} }
+namespace favorites {
+int count() { return 0; }
+int thingTotal() { return 0; }
+bool marked(int, const ui::Item&) { return false; }
+bool pageIsFavorite() { return false; }
+void toggleSelected() {}
+void toggleCurrentPage() {}
+}
 namespace pads {
+bool layerButtons(uint32_t*) { return false; }
+bool guardPad(uint32_t, uint32_t, uint32_t) { return false; }
 void block(uint32_t) {}
 bool readHid(util::Pad*, int*) { return false; }
 int connectedFamily() { return 0; }
@@ -96,6 +108,7 @@ int main(int argc, char** argv) {
     assert(i18n::setLanguage("zh-CN"));
     assert(ui::layer() == ui::Layer::Vodka);
     const int home = ui::create("Main Menu", "main_menu");
+    const int searchM = ui::create("Search All"), favoritesM = ui::create("Favorites");
     const int playerM = ui::create("Player"), weaponsM = ui::create("Weapons"), vehicleM = ui::create("Vehicle");
     const int teleportM = ui::create("Teleport"), spawnerM = ui::create("Spawner"), worldM = ui::create("World");
     const int npcM = ui::create("NPC Inspector"), visualsM = ui::create("Visuals"), creator = ui::create("Creator & Freecam");
@@ -120,8 +133,16 @@ int main(int argc, char** argv) {
     key(VK_RETURN);
     assert(ui::g_nav.back().menu == appearanceM);
     capture(dir, "appearance");
-    key(VK_DOWN);
-    key(VK_DOWN);
+    // Use the real row names. New settings can be inserted between captures.
+    auto moveTo = [&](const char* name) {
+        const auto& rows = ui::get(appearanceM).items;
+        for (size_t i = 0; i < rows.size(); ++i) {
+            if (rows[ui::g_nav.back().sel].key == name) return;
+            key(VK_DOWN);
+        }
+        std::abort();
+    };
+    moveTo("Menu Width");
     const float width = s.width;
     capture(dir, "width");
     key(VK_RIGHT);
@@ -134,14 +155,14 @@ int main(int argc, char** argv) {
     key(VK_RETURN);
     assert(s.width > width && writes == 1);
     capture(dir, "confirm");
-    for (int i = 0; i < 3; ++i) key(VK_DOWN);
+    moveTo("Show Logo Banner");
     const bool before = s.showLogo;
     capture(dir, "switch");
     key(VK_RETURN);
     assert(s.showLogo != before && writes == 2);
     capture(dir, "toggle");
     // From the banner switch to Reset UI. Cancel once, then confirm.
-    for (int i = 0; i < 5; ++i) key(VK_DOWN);
+    moveTo("Reset UI");
     assert(ui::get(appearanceM).items[ui::g_nav.back().sel].requireConfirm);
     capture(dir, "reset-select");
     key(VK_RETURN);

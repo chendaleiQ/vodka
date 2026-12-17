@@ -75,6 +75,11 @@ def inputs(src, archive, pin):
         require(not path.is_symlink(), f'Link in Kerosene data: {path}')
         if path.is_file():
             name = path.relative_to(src / 'data').as_posix()
+            # 0.13's human-readable catalog is already compiled into the plugin
+            # from items_catalog.inc. Keep it in the source ZIP only, so older
+            # updaters can still validate the runtime file list.
+            if name == 'items.txt':
+                continue
             require(valid_data(name), f'Review new Kerosene file before shipping: {name}')
             parts['mods/Kerosene/' + name] = path.read_bytes()
     require(all('mods/Kerosene/' + name in parts for name in DATA | {'locales/en-US.ini', 'locales/zh-CN.ini'}),

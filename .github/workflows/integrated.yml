@@ -147,6 +147,12 @@ jobs:
           if ($LASTEXITCODE) { throw 'Missing Chinese overlay glyphs' }
           ./scripts/tests/build-release.ps1
           ./scripts/check.ps1
+      # An outage on the public route must not prevent shipping a repair.
+      - name: Verify the signed Tencent manifest with Windows networking
+        continue-on-error: true
+        timeout-minutes: 3
+        working-directory: launcher/src-tauri
+        run: cargo test --locked updater::mirror::winhttp::tests::windows_reads_signed_mirror -- --exact --ignored --nocapture
 
   plugin:
     needs: prepare

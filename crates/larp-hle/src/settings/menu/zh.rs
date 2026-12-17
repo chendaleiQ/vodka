@@ -42,11 +42,42 @@ pub(super) fn setting(key: &str) -> Option<Description> {
         "motion_blur" => ("动态模糊", "设置游戏自带的动态模糊。"),
         "motion_blur_limit" => ("动态模糊上限", "限制模糊轨迹的最大长度，游戏默认值为 16。"),
         "motion_blur_scale" => ("动态模糊强度", "乘在模糊轨迹长度上的系数，游戏默认值为 1。"),
-        "gamma" => ("伽马", "调整画面的伽马。游戏默认设置为 15，对应伽马 2.4（设置值 × 0.0533 + 1.6）。"),
-        "sync_interval" => ("垂直同步间隔", "画面刷新间隔。仅当帧率上限为 0 时决定帧率。"),
-        "panel_scale" => ("性能监控面板大小", "调整 F9 性能监控面板和文字的大小。超过屏幕范围时会自动缩小。"),
-        "perf_alerts" => ("性能提醒", "自动模式仅在显存、内存或着色器编译影响帧率时提醒，按 F11 隐藏。选择「始终显示」可在屏幕顶部查看性能瓶颈，选择「关闭」可停用提醒。"),
-        "desired_fps" => ("目标帧率", "游戏与帧率上限一同保存的另一个帧率值，尚未发现读取此值的代码。"),
+        "gamma" => (
+            "伽马",
+            "调整画面的伽马。游戏默认设置为 15，对应伽马 2.4（设置值 × 0.0533 + 1.6）。",
+        ),
+        "sync_interval" => (
+            "垂直同步间隔",
+            "画面刷新间隔。仅当帧率上限为 0 时决定帧率。",
+        ),
+        "panel_scale" => (
+            "性能监控面板大小",
+            "调整 F9 性能监控面板和文字的大小。超过屏幕范围时会自动缩小。",
+        ),
+        "perf_alerts" => (
+            "性能提醒",
+            "自动模式仅在显存、内存或渲染管线排队影响帧率时提醒，按 F11 隐藏。选择「始终显示」可在屏幕顶部查看性能瓶颈，选择「关闭」可停用提醒。",
+        ),
+        "left_stick_sensitivity" => (
+            "左摇杆灵敏度",
+            "仅适用于手柄。低于 100% 时，即使摇杆打满，移动和转向也会变慢。",
+        ),
+        "left_stick_curve" => (
+            "左摇杆响应曲线",
+            "仅适用于手柄。平方曲线让摇杆小范围移动时的反应更柔和，打满时的效果不变。",
+        ),
+        "right_stick_sensitivity" => (
+            "右摇杆灵敏度",
+            "仅适用于手柄。低于 100% 时，即使摇杆打满，镜头转动也会变慢。",
+        ),
+        "right_stick_curve" => (
+            "右摇杆响应曲线",
+            "仅适用于手柄。平方曲线让摇杆小范围移动时的反应更柔和，打满时的效果不变。",
+        ),
+        "desired_fps" => (
+            "目标帧率",
+            "游戏与帧率上限一同保存的另一个帧率值，尚未发现读取此值的代码。",
+        ),
         "directional_shadow_quality" => ("阳光阴影质量", "调整太阳光产生的阴影质量。"),
         "global_illumination_quality" => ("全局光照质量", "调整全局光照质量。"),
         "graphics_quality_preset" => ("画质预设", "游戏的图形预设编号，尚未发现读取此值的代码。"),
@@ -135,8 +166,15 @@ pub(super) fn setting(key: &str) -> Option<Description> {
 
 pub(super) fn control(row: ControlRow) -> Option<Description> {
     Some(match row {
-        ControlRow::AimSensitivity => ("瞄准灵敏度", "原生 1:1 鼠标灵敏度（弧度/计数）。按 [ 或 ] 实时调整。"),
-        ControlRow::StickSensitivity => ("摇杆视角灵敏度", "调整鼠标模拟右摇杆的速度，用于武器轮盘和按住 Alt 时的右摇杆操作。"),
+        ControlRow::PadSetting(_) => return None, // Resolved through setting() using the option key.
+        ControlRow::AimSensitivity => (
+            "瞄准灵敏度",
+            "原生 1:1 鼠标灵敏度（弧度/计数）。按 [ 或 ] 实时调整。",
+        ),
+        ControlRow::StickSensitivity => (
+            "鼠标模拟摇杆灵敏度",
+            "调整鼠标模拟右摇杆的速度，用于武器轮盘和按住 Alt 时的右摇杆操作。",
+        ),
         ControlRow::InvertY => ("反转 Y 轴", "反转 1:1 鼠标瞄准的垂直方向。"),
         ControlRow::SprintMode => ("冲刺模式", "设置额外自动冲刺键的操作。可连按或按住 A。标准 FPS 布局下可按下或按住左摇杆。"),
         ControlRow::KeyboardDriving => ("键盘驾驶", "W/S 加速、刹车或调节油门，Shift/Ctrl 倾斜或俯仰，空格键拉手刹或让船跳跃，Q/E 偏航，G 收放起落架。F5 切换步行模式。"),
@@ -146,7 +184,10 @@ pub(super) fn control(row: ControlRow) -> Option<Description> {
         ControlRow::AutoPadLayout => ("自动匹配手柄布局", "使步行时的键盘操作与游戏内的手柄布局一致。关闭后将直接使用你设置的按键绑定。"),
         ControlRow::PromptStyle => ("按键提示", "自动模式在启用 bindings.ini 时显示 PC 键位。也可指定显示 PC 键位、Xbox 图标或 PlayStation 符号。"),
         ControlRow::Bind(i) => binding(mnk::CONTROLS[i].key)?,
-        ControlRow::ResetDefaults => ("恢复默认操作设置", "将 bindings.ini 中的键盘和鼠标设置及所有按键绑定恢复为默认值。"),
+        ControlRow::ResetDefaults => (
+            "恢复默认键鼠设置",
+            "将 bindings.ini 中的键盘和鼠标设置及所有按键绑定恢复为默认值。",
+        ),
     })
 }
 
@@ -201,6 +242,8 @@ pub(super) fn choice(raw: &str) -> &str {
         "on" | "true" | "yes" => "开启",
         "launcher" => "跟随启动器",
         "boost" => "增强",
+        "linear" => "线性",
+        "quadratic" => "平方曲线",
         "auto" => "自动",
         "always" => "始终显示",
         "low" => "低",
@@ -379,11 +422,18 @@ pub(super) fn status(raw: &str) -> String {
         "Paused: DLSS-G refused the distortion field (until resize)" => "已暂停，DLSS-G 拒绝了变换场，调整窗口大小后重试。".into(),
         "Paused: picture stretched to the window" => "已暂停，画面已拉伸至窗口大小。".into(),
         "NVIDIA Reflex 2 (calibrating mouse...)" => "NVIDIA Reflex 2 正在校准鼠标…".into(),
-        "NVIDIA Reflex 2 ready (warps while the camera turns)" => "NVIDIA Reflex 2 已就绪，转动镜头时生效。".into(),
-        "Rain Fix unavailable. Requires the weather hook for build 1.0.2.1." => "降雨修复不可用，需要 1.0.2.1 版的天气接口。".into(),
-        _ if raw.starts_with("NVIDIA Reflex 2 (NGX) | ") => raw
-            .replace("input age", "输入延迟")
-            .replace(" deg", " 度"),
+        "NVIDIA Reflex 2 ready (warps while the camera turns)" => {
+            "NVIDIA Reflex 2 已就绪，转动镜头时生效。".into()
+        }
+        "Stick response inactive on this build. Your choices are saved." => {
+            "当前版本不支持调整摇杆响应，设置已保存。".into()
+        }
+        "Rain Fix unavailable. Requires the weather hook for build 1.0.2.1." => {
+            "降雨修复不可用，需要 1.0.2.1 版的天气接口。".into()
+        }
+        _ if raw.starts_with("NVIDIA Reflex 2 (NGX) | ") => {
+            raw.replace("input age", "输入延迟").replace(" deg", " 度")
+        }
         _ if raw.starts_with("Intel XeSS ") => {
             let (main, limit) = match raw.split_once(" (") {
                 Some((main, rest)) => (main, rest),

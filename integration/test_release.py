@@ -67,7 +67,7 @@ class ReleaseTests(unittest.TestCase):
 
     def test_only_managed_data(self):
         for name in ['settings.ini', 'addons/x.dll', 'update.bat', '../user.txt', 'themes/user.ini',
-                     'updater/install.bat', 'locales/../en-US.ini', 'locales/custom.ini', 'my-cars.txt']:
+                     'updater/install.bat', 'locales/../en-US.ini', 'locales/custom.ini', 'my-cars.txt', 'items.txt']:
             self.assertFalse(package.valid_data(name), name)
         for name in ['locales/zh-CN.ini', 'pricedown/g_034.png', 'xmas/flake_2.png', 'objects.txt']:
             self.assertTrue(package.valid_data(name), name)

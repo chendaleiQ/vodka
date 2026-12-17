@@ -114,10 +114,13 @@ double g_simTime = 80.;
 int writes = 0, family = 0;
 WORD pad = 0;
 namespace wine { void noteToast() {} }
-namespace settingsm { void save() {} }
+namespace settingsm { void save() {} void hotkeyRow(ui::Menu&, ui::Hotkey, const char*) {} }
 namespace remember { void changed() { ++writes; } void pageBuilt(int) {} }
 namespace jobs { bool busy() { return false; } const char* current() { return ""; } }
+namespace keybinds { int padCombos(int*, int) { return 0; } }
 namespace pads {
+    bool layerButtons(uint32_t*) { return false; }
+    bool guardPad(uint32_t, uint32_t, uint32_t) { return false; }
     bool readHid(util::Pad* state, int* id) { state->buttons = pad; *id = family; return pad != 0; }
     int connectedFamily() { return family; }
     void padSeen() {}
@@ -147,6 +150,8 @@ void frame(float dt = 0.05f) {
     labels.clear(); boxes.clear();
     g_simTime += dt;
     ui::tick(g_simTime, dt);
+    search::tick(g_simTime);
+    favorites::tick(g_simTime);
 }
 void key(int vk, float hold = 0.f) {
     ui::onKeyboard(vk, 1, 0, false, false, false, false);
@@ -168,11 +173,13 @@ int main() {
     using P = vodka::Palette;
     const auto& p = vodka::palette();
     const int root = create("Home"), sub = create("Settings");
-    int index = 0, count = 0, calls = 0;
+    const int results = search::buildMenu();
+    favorites::buildMenu();
+    int index = 0, count = 0, calls = 0, guarded = 0;
     bool on = false;
     float value = 0.f;
     auto increment = [&] { ++calls; };
-    get(root).link("Settings", sub, "");
+    get(root).link("Settings", sub, "").guardedAction("Reset UI", "", [&] { ++guarded; });
     get(sub).list("Options", &index, {"First","Second","Third"}, "Settings > Example", increment)
             .toggle("Switch", &on, "", increment)
             .integer("Count", &count, 0, 10, 2, "%d", "", increment)
@@ -183,6 +190,29 @@ int main() {
     key(VK_F4);
     frame();
     assert(isOpen() && has("Open") && has("Enter"));
+    assert(hotkey(Hotkey::FirstPerson) == 0 && hotkey(Hotkey::FavoriteRow) == VK_OEM_PLUS);
+    key(VK_OEM_PLUS);
+    assert(favorites::count() == 1 && favorites::marked(root, get(root).items[0]));
+    key(VK_OEM_PLUS);
+    assert(favorites::count() == 0);
+    key(VK_OEM_2);
+    key('R'); key('S'); key(VK_LEFT); key('E'); key(VK_END); key('E'); key('T');
+    assert(textInputLiveActive() && currentMenu() == results && has("reset") && has("Stop Typing"));
+    key(VK_RETURN);
+    assert(!textInputActive() && !guarded && has("Confirm") && has("Cancel"));
+    key(VK_ESCAPE);
+    assert(!guarded && currentMenu() == results && has("reset"));
+    key(VK_RETURN); key(VK_RETURN);
+    assert(guarded == 1);
+    key(VK_ESCAPE);
+    assert(currentMenu() == root);
+    std::string saved;
+    textInput("Name", "ac", [&](const std::string& s) { saved = s; });
+    key(VK_LEFT);
+    key('B');
+    assert(has("abc"));
+    key(VK_RETURN);
+    assert(saved == "abc" && currentMenu() == root);
     key(VK_RETURN);
     assert(currentMenu() == sub && has("Settings / Example") && has("First") && has("Preview"));
     key(VK_RIGHT);
@@ -409,7 +439,8 @@ int main() {
 ''', encoding='utf-8')
     link = ['-Wl,-dead_strip'] if sys.platform == 'darwin' else ['-ffunction-sections', '-fdata-sections', '-Wl,--gc-sections']
     exe = work / 'controls'
-    subprocess.run(['c++', '-std=c++17', '-w', '-O1', *includes, *link, cpp, 'src/util.cpp', 'src/i18n.cpp', '-o', exe], cwd=work, check=True)
+    subprocess.run(['c++', '-std=c++17', '-w', '-O1', *includes, *link, cpp, 'src/util.cpp', 'src/i18n.cpp',
+                    'src/search.cpp', 'src/favorites.cpp', '-o', exe], cwd=work, check=True)
     subprocess.run([exe], cwd=work, check=True)
     print('F4 controls, narrow layout, hold/confirm/back and key binding checks passed.')
 

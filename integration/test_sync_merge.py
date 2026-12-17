@@ -49,6 +49,8 @@ class ReleaseMergeTests(unittest.TestCase):
                 path.write_text('{"version": "' + version + '"}\n')
             else:
                 dependencies = ('[dependencies]\nanyhow = "1"\nreqwest = "0.12"\nsame-file = "1"\n'
+                                "\n[target.'cfg(windows)'.dependencies]\n"
+                                'windows = { version = "0.61", features = ["Win32_Globalization", "Win32_UI_Shell"] }\n'
                                 if path.suffix == '.toml' else
                                 'dependencies = [\n "anyhow",\n "reqwest 0.12.28",\n "rustix",\n]\n')
                 path.write_text('name = "larp-launcher"\nversion = "' + version + '"\n' + dependencies)
@@ -104,6 +106,8 @@ class ReleaseMergeTests(unittest.TestCase):
         lock = Path('launcher/src-tauri/Cargo.lock').read_text()
         self.assertIn('version = "1.0.8"', manifest)
         self.assertIn('version = "1.0.8"', lock)
+        self.assertIn('"Win32_Globalization", "Win32_UI_Shell", "Win32_Networking_WinHttp"', manifest)
+        self.assertEqual(sync.updater_dependencies('Cargo.toml', manifest), manifest)
         self.assertIn('anyhow = "1"\nhex = "0.4"\nreqwest = "0.12"\nring = "0.17"\nsame-file = "1"', manifest)
         self.assertIn(' "anyhow",\n "hex",\n "reqwest 0.12.28",\n "ring",\n "rustix",', lock)
 

@@ -102,6 +102,17 @@ fn capture_ui_f10_keyboard_and_pad() {
     assert_eq!(s.menu.page, CONTROLS_PAGE);
     capture("controls");
     let defaults = bindings();
+    let stick = on_page(&s, CONTROLS_PAGE)[0];
+    assert_eq!(
+        control_row_view(&s, ControlRow::PadSetting(stick)).0,
+        "左摇杆灵敏度"
+    );
+    press(&mut s, RIGHT, &[]);
+    assert_eq!(s.menu.edit, Some(1));
+    press(&mut s, CONFIRM, &[]);
+    let stick_saved = saved();
+    assert!(stick_saved.contains("left_stick_sensitivity = 25%"));
+    assert_eq!(bindings(), defaults);
     press(&mut s, UP, &[]);
     capture("reset-select");
     press(&mut s, CONFIRM, &[]);
@@ -111,7 +122,11 @@ fn capture_ui_f10_keyboard_and_pad() {
     assert!(!s.menu.confirm_reset && s.menu.open);
 
     // Make a real control change, then prove only a second press resets it.
-    for _ in 0..3 {
+    let invert = control_rows(&s)
+        .iter()
+        .position(|r| matches!(r, ControlRow::InvertY))
+        .unwrap();
+    for _ in 0..=invert {
         press(&mut s, DOWN, &[]);
     }
     let original = mnk::invert_y();
@@ -119,7 +134,7 @@ fn capture_ui_f10_keyboard_and_pad() {
     assert_ne!(mnk::invert_y(), original);
     let edited = bindings();
     assert_ne!(edited, defaults);
-    for _ in 0..3 {
+    for _ in 0..=invert {
         press(&mut s, UP, &[]);
     }
     press(&mut s, CONFIRM, &[]);
@@ -131,6 +146,7 @@ fn capture_ui_f10_keyboard_and_pad() {
     press(&mut s, CONFIRM, &[]);
     assert_eq!(bindings(), defaults);
     assert_eq!(mnk::invert_y(), original);
+    assert_eq!(saved(), stick_saved);
 
     press(&mut s, NEXT_PAGE, &[0x09]);
     assert_eq!(s.menu.page, PICTURE_PAGE);

@@ -1,6 +1,13 @@
 // Native errors are English strings (including anyhow context chains), unlike
 // UI labels. Translate only known messages and keep technical details intact.
 const messages: Record<string, string> = {
+  "No saved settings": "找不到已保存的设置。",
+  "Unknown graphics adapter": "无法识别显卡。",
+  "Unsupported vendor": "不支持该显卡厂商。",
+  "Non-UTF8 plan": "启动参数包含无效的 UTF-8 字符。",
+  "No working directory": "未指定工作目录。",
+  "Missing adapter name": "缺少显卡名称。",
+  "Expected a launcher settings directory": "需要指定启动器设置目录。",
   "Cannot safely move the shortcut for verification. The desktop folder must support no-overwrite renames.": "无法安全移动快捷方式进行验证。桌面文件夹必须支持在遇到同名文件时取消重命名。",
   "Checking the desktop shortcut": "无法检查桌面快捷方式",
   "Could not locate the desktop folder": "找不到桌面文件夹",
@@ -400,14 +407,24 @@ const updateFailures: Record<string, string> = {
   'unexpected response': '响应异常',
 }
 
+const windowsUpdateFailures: Record<string, string> = {
+  '12002': '请求超时',
+  '12007': '域名解析失败',
+  '12029': '无法建立连接',
+  '12030': '连接中断',
+  '12175': '安全连接失败',
+}
+
 function updateFailure(reason: string): string {
+  const windows = /^Windows error (\d+)$/.exec(reason)
+  if (windows) return (windowsUpdateFailures[windows[1]] ?? '网络请求失败') + '（Windows ' + windows[1] + '）'
   if (/^HTTP \d{3}$/.test(reason)) return '返回 ' + reason
   return Object.hasOwn(updateFailures, reason) ? updateFailures[reason] : reason
 }
 
 function message(text: string, t: (key: string) => string): string | undefined {
   if (Object.hasOwn(messages, text)) return messages[text]
-  if (Object.hasOwn(updateFailures, text)) return updateFailures[text]
+  if (Object.hasOwn(updateFailures, text) || /^Windows error \d+$/.test(text)) return updateFailure(text)
   const update = /^Update check failed \(Tencent Cloud: ([^,)]+)\)$/.exec(text)
   if (update) return '检查更新失败。腾讯云' + updateFailure(update[1]) + '。'
   if (!text.includes(': ')) {

@@ -624,7 +624,7 @@ mod sampler {
             "DXGI budget" => "DXGI 预算",
             "shared" => "共享显存",
             "pipelines" => "渲染管线",
-            "compiling" => "编译中",
+            "in progress" => "准备中",
             "frame warp" => "帧变换",
             "input age" => "输入延迟",
             "warp gpu" => "变换耗时",
@@ -949,12 +949,45 @@ mod sampler {
             let [made, loaded, making, waiting] = crate::pipeline::host_counts();
             rows.push(line("pipelines", format!("{}", made + loaded), Tone::Value));
             if waiting > 0 {
-                let queued = waiting.saturating_sub(making);
-                let status = if zh() { format!("{making} 进行中，{queued} 排队") } else { format!("{making} now, {queued} queued") };
-                rows.push(line("compiling", status, Tone::Fixed));
+                rows.push(pipeline_progress(making, waiting));
             }
             Panel { columns: COLUMNS, rows }
         }
+    }
+
+    fn pipeline_progress(making: u64, waiting: u64) -> Row {
+        let queued = waiting.saturating_sub(making);
+        let label = if zh() {
+            chinese_label("in progress")
+        } else {
+            "in progress"
+        };
+        let room = COLUMNS - text_columns(label) - 1;
+        let mut value = if zh() {
+            format!("{making} 进行中，{queued} 排队")
+        } else {
+            format!("{making} now, {queued} queued")
+        };
+        if text_columns(&value) > room {
+            value = if zh() {
+                format!("{making} + {queued} 排队")
+            } else {
+                format!("{making} + {queued} queued")
+            };
+        }
+        if text_columns(&value) > room {
+            let count = if waiting > 999_999_999 {
+                "999M+".into()
+            } else {
+                waiting.to_string()
+            };
+            value = if zh() {
+                format!("剩余 {count}")
+            } else {
+                format!("{count} left")
+            };
+        }
+        line(label, value, Tone::Fixed)
     }
 
     /// What limits the frame rate (`super::super::advisor`): the figure,
@@ -1066,7 +1099,7 @@ mod sampler {
                 ("VRAM", "已用 10.0  目标 12.0 GB"),
                 ("0.1% low", "120 fps   8.3 ms"),
                 ("frame warp", "缺少 latewarp DLL"),
-                ("compiling", "16 进行中，1024 排队"),
+                ("in progress", "16 进行中，1024 排队"),
             ] {
                 let label = chinese_label(key);
                 assert_ne!(key, label);
@@ -1146,6 +1179,40 @@ mod sampler {
                     for span in &row.spans {
                         assert!(span.column as usize + span.text.chars().count() <= COLUMNS as usize, "{d:?}");
                     }
+                }
+            }
+        }
+
+        #[test]
+        fn pipeline_queue_fits_the_expanded_panel() {
+            for waiting in [42, 123_456, u64::MAX] {
+                let row = pipeline_progress(2, waiting);
+                let [label, value] = row.spans.as_slice() else {
+                    panic!("expected label and value")
+                };
+                assert_eq!(label.text, if zh() { "准备中" } else { "in progress" });
+                assert!(text_columns(&label.text) < value.column);
+                assert_eq!(value.column + text_columns(&value.text), COLUMNS);
+                if waiting == 42 {
+                    assert_eq!(
+                        value.text,
+                        if zh() {
+                            "2 进行中，40 排队"
+                        } else {
+                            "2 now, 40 queued"
+                        }
+                    );
+                } else if waiting == 123_456 {
+                    assert_eq!(
+                        value.text,
+                        if zh() {
+                            "2 进行中，123454 排队"
+                        } else {
+                            "2 + 123454 queued"
+                        }
+                    );
+                } else {
+                    assert_eq!(value.text, if zh() { "剩余 999M+" } else { "999M+ left" });
                 }
             }
         }

@@ -62,6 +62,14 @@ def updater_dependencies(name, text):
     # Both crates are already locked transitively. Add only the launcher's direct
     # dependencies, preserving upstream formatting and all other package entries.
     manifest = name.endswith('Cargo.toml')
+    if manifest:
+        # Reuse the upstream windows crate so the locked package set is unchanged.
+        windows = re.search(r'^windows = \{ [^\n]*features = \[([^\n\]]+)\]', text, re.M)
+        if not windows:
+            raise ValueError(f'Unexpected Windows dependency in {name}')
+        feature = '"Win32_Networking_WinHttp"'
+        if feature not in windows[1]:
+            text = text[:windows.end(1)] + f', {feature}' + text[windows.end(1):]
     header = (r'^\[dependencies\]$' if manifest else
               r'^name = "larp-launcher"\nversion = "[^"]+"\ndependencies = \[$')
     row = r'[\w-]+ = .+' if manifest else r' "[^"]+",'
