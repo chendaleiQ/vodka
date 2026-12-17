@@ -1,6 +1,8 @@
+import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import tempfile
 import unittest
 import zipfile
@@ -64,6 +66,18 @@ class ReleaseTests(unittest.TestCase):
             data = (root / name).read_text()
             self.assertRegex(data, sync.VERSIONS[name] + self.pin['version'].replace('.', r'\.') + '"')
         self.assertIn('## ' + self.pin['version'] + ' - ', (root / 'CHANGELOG.md').read_text(encoding='utf-8'))
+
+    def test_launcher_fingerprint_tracks_the_upstream_shader_manifest(self):
+        manifest = (package.ROOT / 'crates/larp-gpu/tests/v072_cache_compat.rs').read_text(encoding='utf-8')
+        rows = re.findall(r'^([a-f0-9]{64})  ([^"\s]+)', manifest, re.M)
+        self.assertTrue(rows)
+        self.assertEqual(len({name for _, name in rows}), len(rows))
+        pack = hashlib.sha256()
+        for digest, name in sorted(rows, key=lambda row: row[1]):
+            pack.update(name.encode() + b'\0' + bytes.fromhex(digest))
+        launcher = (package.ROOT / 'launcher/src-tauri/src/pcsetup.rs').read_text(encoding='utf-8')
+        self.assertIn(f'const SHADER_PACK_SHA256: &str = "{pack.hexdigest()}";', launcher)
+        self.assertRegex((package.ROOT / 'integration/shader-pack.sha256').read_text().strip(), r'^[0-9a-f]{64}$')
 
     def test_only_managed_data(self):
         for name in ['settings.ini', 'addons/x.dll', 'update.bat', '../user.txt', 'themes/user.ini',

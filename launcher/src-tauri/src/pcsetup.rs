@@ -28,16 +28,15 @@ include!(concat!(env!("OUT_DIR"), "/shipped_shaders.rs"));
 
 pub(crate) const SHADOW_OD: &str = "nvidia-od/191ecaed66eea3b1.compute.dxil";
 
-// The published v0.7.2 pack is unchanged in v0.7.3. Pin one digest over
-// the sorted release manifest (name, NUL, binary SHA-256), including the
-// guarded variant. Regenerate with bundled_shader_fingerprint when shipping
-// changed replacements. Launcher-only builds never read Cargo's DXC outputs.
-const SHADER_PACK_SHA256: &str = "0fa6e8f72eff21e413135767c7817a0e5c7a4218c5299b8c17e45dd4eca0fbd5";
-// Same shader sources, compiled on our Windows runner for v1.0.4.
-const INTEGRATED_104_SHA256: &str = include_str!("../../../integration/shader-pack-1.0.4.sha256");
+// SHA-256 over sorted (name, NUL, binary SHA-256) entries in the complete
+// v0.7.7 manifest, including the guarded variant and tiled water transmission.
+// The Windows runner's DXC produces different bytecode from the upstream DXC.
+// Accept either complete build, never a mixture of individually valid files.
+const SHADER_PACK_SHA256: &str = "7a4e5a2b98977793435c6bea07a83c7c9da75c30f432205cad1fa90f8831c6d1";
+const INTEGRATED_SHA256: &str = include_str!("../../../integration/shader-pack.sha256");
 
 fn known_shader_pack(digest: &str) -> bool {
-    digest == SHADER_PACK_SHA256 || digest == INTEGRATED_104_SHA256.trim()
+    digest == SHADER_PACK_SHA256 || digest == INTEGRATED_SHA256.trim()
 }
 
 fn shader_fingerprint(dir: &Path, names: &[&str]) -> Result<String> {

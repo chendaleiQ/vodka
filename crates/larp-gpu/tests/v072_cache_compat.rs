@@ -278,7 +278,7 @@ fn shipped_replacements() {
             "missing replacement: {name}"
         );
     }
-    // Use the same whole-pack fingerprint as the launcher. Our v1.0.4
+    // Use the same whole-pack fingerprint as the launcher. Our integrated
     // Windows build used a different DXC than upstream. Never combine
     // individual files from the two builds. Avoid shell and module lookup.
     let mut pack = Sha256::new();
@@ -290,15 +290,16 @@ fn shipped_replacements() {
         pack.update(hash);
         hashes.push(format!("{hash:x}"));
     }
-    let integrated = include_str!("../../../integration/shader-pack-1.0.4.sha256").trim();
-    if format!("{:x}", pack.finalize()) == integrated {
+    let integrated = include_str!("../../../integration/shader-pack.sha256").trim();
+    let fingerprint = format!("{:x}", pack.finalize());
+    if fingerprint == integrated {
         return;
     }
     for (name, digest) in names.iter().zip(hashes) {
         assert_eq!(
             digest,
             expected[name.as_str()],
-            "v0.7.2 SHA-256 mismatch: {name}"
+            "SHA-256 mismatch: {name} (whole pack: {fingerprint})"
         );
     }
 }
